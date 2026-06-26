@@ -1,10 +1,10 @@
 """Pydantic request/response schemas for the public API."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class HealthOut(BaseModel):
@@ -13,12 +13,34 @@ class HealthOut(BaseModel):
 
 
 class StockOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     code: str
     name: str
     market: str
 
-    class Config:
-        from_attributes = True
+
+class PriceBarOut(BaseModel):
+    trade_date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    amount: float
+    net_amount: float
+
+
+class ScoreDataSummaryOut(BaseModel):
+    bars_count: int
+    latest_close: float
+    change_pct: float | None = None
+    volume: float
+    amount: float
+    net_amount: float
+    net_amount_10d: float
+    high_60d: float
+    low_60d: float
 
 
 class ScoreOut(BaseModel):
@@ -28,44 +50,57 @@ class ScoreOut(BaseModel):
     name: str
     market: str
     score: float = Field(..., ge=0, le=100)
-    grade: Literal["quality", "watch"]
+    grade: Literal["quality", "watch", "weak"]
     factors: dict
-    priced_at: datetime | None = None
-
-
-class ScanResultOut(BaseModel):
-    stock_code: str
-    stock_name: str
-    score: float
-    grade: Literal["quality", "watch"]
-    factors: dict
-
-    class Config:
-        from_attributes = True
-
-
-class ScanRunOut(BaseModel):
-    id: int
-    started_at: datetime
-    finished_at: datetime | None
-    status: Literal["running", "done", "failed"]
-    total: int
-    quality_count: int
-    error: str | None = None
-
-    class Config:
-        from_attributes = True
-
-
-class ScanRunDetailOut(ScanRunOut):
-    """Run metadata plus the (paginated) list of quality stocks."""
-
-    results: list[ScanResultOut]
+    trade_date: date
+    algorithm_version: str
+    trend_score: float
+    momentum_score: float
+    slope: float
+    data_sources: dict[str, str]
+    price_bars: list[PriceBarOut] = []
+    data_summary: ScoreDataSummaryOut | None = None
+    data_complete: bool = True
+    exclusion_reason: str | None = None
 
 
 class ScanTriggerOut(BaseModel):
-    """Returned immediately when a scan is kicked off."""
-
     run_id: int
     status: str
+    trade_date: date
+    algorithm_version: str
     message: str
+
+
+class ScanRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trade_date: date
+    algorithm_version: str
+    status: str
+    total: int
+    success_count: int
+    excluded_count: int
+    failed_count: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    error: str | None = None
+
+
+class ScanResultOut(BaseModel):
+    code: str
+    name: str
+    market: str
+    score: float
+    grade: Literal["quality", "watch", "weak"]
+    trend_score: float
+    momentum_score: float
+    slope: float
+    trade_date: date
+    algorithm_version: str
+
+
+class ScanLatestOut(BaseModel):
+    run: ScanRunOut | None
+    results: list[ScanResultOut]

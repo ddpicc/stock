@@ -12,11 +12,10 @@ src/
 │   ├── client.ts         # axios 封装
 │   └── types.ts          # 类型定义
 ├── components/
-│   ├── ScoreBadge.tsx    # 分数+评级徽章
-│   └── StockTable.tsx    # 股票列表表格
+│   └── ScoreBadge.tsx    # 分数+评级徽章
 └── pages/
-    ├── StockQuery.tsx    # 单股查询页
-    └── DailyScan.tsx     # 每日扫描页
+    ├── StockQuery.tsx    # 单股评分页
+    └── MarketScan.tsx    # 市场扫描 Top 20 页
 ```
 
 ## 开发
@@ -40,4 +39,4 @@ npm run preview    # 本地预览构建产物
 ## 页面
 
 - **/** 单股查询：输入代码/名称 → 实时评分
-- **/scan** 每日扫描：触发扫描、查看历史与优质标的列表
+- **/scan** 市场扫描：展示最新每日扫描 Top 20。

@@ -8,6 +8,7 @@ it (useful for offline tests of the upper layers).
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime
 from typing import Any
 
 from app.config import settings
@@ -31,7 +32,7 @@ def _get_client():
             _tf = tickflow.TickFlow(api_key=settings.tickflow_api_key)
         else:
             # Let the SDK pick up its own env var, or fall back to the free tier.
-            _tf = tickflow.TickFlow()
+            _tf = tickflow.TickFlow.free()
         logger.info("tickflow client ready")
     return _tf
 
@@ -112,6 +113,21 @@ def get_stock_instrument(code: str) -> dict[str, Any] | None:
     return data
 
 
+def get_daily_klines(
+    symbol: str, count: int = 320
+) -> list[dict[str, Any]]:
+    """Return normalized forward-adjusted daily bars for one stock."""
+    tf = _get_client()
+    frame = tf.klines.get(
+        symbol,
+        period="1d",
+        count=count,
+        adjust="forward",
+        as_dataframe=True,
+    )
+    return _normalize_kline_frame(frame)
+
+
 # ---------------------------------------------------------------------------
 # Search
 # ---------------------------------------------------------------------------
@@ -150,21 +166,6 @@ def search_stocks(keyword: str, limit: int = 20) -> list[dict[str, Any]]:
         # Still return a code-only row so the upper layer can score it.
         return [{"code": bare, "name": "", "market": guess_market(bare)}]
     return []
-
-
-# ---------------------------------------------------------------------------
-# Full-market snapshot (used by the daily scan; step 2)
-# ---------------------------------------------------------------------------
-
-
-def get_all_stocks() -> list[dict[str, Any]]:
-    """Return the full A-share spot snapshot as a list of quote dicts.
-
-    Not implemented yet — the daily scan (step 2) will populate this using a
-    TickFlow universe (e.g. ``quotes.get_by_universes``). For now it raises so a
-    premature scan fails loudly instead of returning empty data.
-    """
-    raise NotImplementedError("全市场扫描待接入 TickFlow universe（下一步实现）")
 
 
 # ---------------------------------------------------------------------------
@@ -207,3 +208,39 @@ def _normalize_quote(q: dict[str, Any]) -> dict[str, Any]:
         "timestamp": q.get("timestamp"),
         "market": guess_market(_bare_code(symbol)),
     }
+
+
+def _parse_trade_date(value: Any) -> date:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    text = str(value)
+    return datetime.fromisoformat(text[:10]).date()
+
+
+def _normalize_kline_frame(frame: Any) -> list[dict[str, Any]]:
+    if frame is None or not hasattr(frame, "to_dict"):
+        return []
+    rows = frame.to_dict(orient="records")
+    normalized: list[dict[str, Any]] = []
+    for row in rows:
+        trade_date = row.get("trade_date")
+        if not trade_date:
+            timestamp = row.get("timestamp")
+            if timestamp is None:
+                continue
+            trade_date = datetime.fromtimestamp(float(timestamp) / 1000).date()
+        normalized.append(
+            {
+                "trade_date": _parse_trade_date(trade_date),
+                "open": float(row["open"]),
+                "high": float(row["high"]),
+                "low": float(row["low"]),
+                "close": float(row["close"]),
+                "volume": float(row["volume"]),
+                "amount": float(row.get("amount") or 0),
+            }
+        )
+    normalized.sort(key=lambda item: item["trade_date"])
+    return normalized

@@ -1,57 +1,73 @@
-"""Quantitative factor computation.
-
-PLACEHOLDER implementation: produces a random score in [0, 100].
-
-The real factor model will replace ``compute_score`` / ``compute_score_from_quote``.
-Keep the public surface (``FactorResult``, those two functions) stable so the
-upper layers (scanner, API) do not need to change when the real model lands.
-"""
+"""Application-facing scoring service without data-source coupling."""
 from __future__ import annotations
 
-import random
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
-from app.core.grading import grade_for
+from sqlalchemy.orm import Session
+
+from app.algorithm import ScoringInput, score
+from app.models import FactorSnapshot, Stock
+from app.services import market_data, tushare_client
 
 
 @dataclass
 class FactorResult:
     """Output of the factor model for a single stock."""
 
-    score: float  # 0-100, higher is better
-    grade: str  # quality / watch
+    score: float
+    grade: str
+    trade_date: date
+    algorithm_version: str
+    trend_score: float
+    momentum_score: float
+    slope: float
     factors: dict[str, Any] = field(default_factory=dict)
+    exclusion_reason: str | None = None
 
 
-def compute_score_from_quote(quote: dict[str, Any]) -> FactorResult:
-    """Score a stock from a single quote dict (one row of the TickFlow snapshot).
-
-    ``quote`` is expected to carry fields like ``code``, ``name``, ``price``,
-    ``change_pct``, ``turnover``, etc. The placeholder ignores them and draws a
-    random score; the real model will consume these fields here.
-    """
-    score = round(random.uniform(0, 100), 2)
-    factors: dict[str, Any] = {
-        "placeholder": True,
-        "note": "随机占位分数，待替换为真实因子模型",
-        # Surface a couple of raw fields so the UI can show them later.
-        "price": quote.get("price"),
-        "change_pct": quote.get("change_pct"),
-    }
-    return FactorResult(score=score, grade=grade_for(score), factors=factors)
+def compute_from_input(data: ScoringInput) -> FactorResult:
+    result = score(data)
+    return FactorResult(
+        score=result.score,
+        grade=result.grade,
+        trade_date=result.trade_date,
+        algorithm_version=result.algorithm_version,
+        trend_score=result.trend_score,
+        momentum_score=result.momentum_score,
+        slope=result.slope,
+        factors=result.details,
+        exclusion_reason=result.exclusion_reason,
+    )
 
 
-def compute_score(code: str) -> FactorResult:
-    """Score a stock by its code alone (used when no quote is available).
+def compute_for_stock(db: Session, stock: Stock) -> FactorResult:
+    return compute_from_input(market_data.build_scoring_input(db, stock))
 
-    Placeholder: deterministic-ish random score seeded by the code so repeated
-    calls within one process vary but stay reproducible enough for local tests.
-    """
-    score = round(random.uniform(0, 100), 2)
-    factors: dict[str, Any] = {
-        "placeholder": True,
-        "note": "随机占位分数，待替换为真实因子模型",
-        "code": code,
-    }
-    return FactorResult(score=score, grade=grade_for(score), factors=factors)
+
+def persist_snapshot(db: Session, stock: Stock, result: FactorResult) -> None:
+    existing = (
+        db.query(FactorSnapshot)
+        .filter(
+            FactorSnapshot.stock_code == stock.code,
+            FactorSnapshot.trade_date == result.trade_date,
+            FactorSnapshot.algorithm_version == result.algorithm_version,
+        )
+        .one_or_none()
+    )
+    snapshot = existing or FactorSnapshot(
+        stock_code=stock.code,
+        trade_date=result.trade_date,
+        algorithm_version=result.algorithm_version,
+    )
+    if existing is None:
+        db.add(snapshot)
+    snapshot.score = result.score
+    snapshot.grade = result.grade
+    snapshot.trend_score = result.trend_score
+    snapshot.momentum_score = result.momentum_score
+    snapshot.slope = result.slope
+    snapshot.details = result.factors
+    snapshot.market_source = "tickflow"
+    snapshot.money_flow_source = tushare_client.SOURCE

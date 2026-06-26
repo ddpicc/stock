@@ -1,6 +1,6 @@
 # 后端 (FastAPI)
 
-基于 TickFlow 的量化选股 API 服务。
+基于 TickFlow 和 Tushare 的量化评分 API 服务。
 
 ## 目录
 
@@ -11,16 +11,15 @@ app/
 ├── database.py          # SQLAlchemy engine/session
 ├── models.py            # ORM 模型
 ├── schemas.py           # Pydantic 模型
-├── deps.py              # 公共依赖（DB、Token）
+├── deps.py              # 数据库依赖
 ├── api/                 # 路由层
-│   ├── stocks.py        # 单股查询 / 搜索
-│   └── scan.py          # 全市场扫描 / 历史
+│   └── stocks.py        # 单股查询 / 搜索
 ├── services/            # 业务层
 │   ├── tickflow_client.py  # TickFlow SDK 封装（行情 / 标的）
-│   ├── factor.py        # 量化因子（占位）
-│   └── scanner.py       # 扫描编排
-└── core/
-    └── grading.py       # 评级阈值
+│   ├── tushare_client.py   # Tushare 股票列表 / 资金流 / 批量行情
+│   ├── factor.py        # 评分应用服务
+│   ├── scanner.py       # 市场扫描
+└── algorithm/           # 100002-v1 纯算法
 ```
 
 ## 本地开发
@@ -28,7 +27,8 @@ app/
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # 修改 DATABASE_URL / SCAN_TOKEN
+cp .env.example .env            # 修改 DATABASE_URL / TICKFLOW_API_KEY / TUSHARE_TOKEN / SCAN_TOKEN
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
@@ -40,30 +40,26 @@ uvicorn app.main:app --reload
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/stocks/search?q=` | 搜索股票（代码/名称） |
-| GET | `/api/stocks/{code}/score` | 单股评分（实时） |
-| POST | `/api/scan/daily` | 触发全市场扫描（需 `X-Scan-Token`） |
-| GET | `/api/scan/runs` | 扫描历史列表 |
-| GET | `/api/scan/runs/{run_id}` | 单次扫描详情 |
+| GET | `/api/stocks/{code}/score` | 同步历史数据并执行单股评分 |
+| POST | `/api/scan/run` | 触发每日市场扫描（需 `X-Scan-Token`） |
+| GET | `/api/scan/latest?limit=20` | 最新扫描 Top 20 |
+| GET | `/api/scan/runs` | 扫描历史 |
 
-## 替换真实因子
+## 算法状态
 
-占位实现位于 `app/services/factor.py`：
-
-- `compute_score_from_quote(quote)`：扫描 / 单股查询入口
-- `compute_score(code)`：兜底（无行情时）
-
-替换这两个函数内部逻辑即可，保持 `FactorResult` 返回结构不变，上层无需修改。
+评分引擎位于 `app/algorithm/`，只接收标准化时间序列，不访问数据源。
+当前生效版本为 `100002-v1`，公式口径记录在 `docs/algorithm-clarifications.md`。
 
 ## 数据源
 
-行情/标的数据来自 TickFlow SDK（`tickflow_client.py` 封装）：
+数据源：
 
-- `get_stock_quote(code)`：单股实时行情，返回归一化后的稳定字段。
-- `search_stocks(keyword)`：目前按 6 位代码解析，名称模糊搜索待接入。
-- `get_all_stocks()`：全市场快照，暂未实现，待第二步接入 TickFlow universe。
+- `search_stocks(keyword)`：支持 6 位代码、Tushare 代码和中文名称模糊搜索。
+- TickFlow：单股元数据和前复权日K。
+- Tushare：股票列表、市场扫描批量日线/复权因子、近约180个自然日资金流向。
 
-需要在 `backend/.env` 配置 `TICKFLOW_API_KEY`（`tk_` 开头）。
+需要在 `backend/.env` 配置 `TICKFLOW_API_KEY`（`tk_` 开头）、`TUSHARE_TOKEN` 和 `SCAN_TOKEN`。
 
 ## 数据库
 
-首版用 `Base.metadata.create_all` 自动建表，无需迁移。后续如需改表结构，建议引入 Alembic。
+数据库结构由 Alembic 管理，首次启动前运行 `alembic upgrade head`。

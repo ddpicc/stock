@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import logging
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import api_router
 from app.config import settings
-from app.database import Base, engine
 from app.schemas import HealthOut
 
 logging.basicConfig(
@@ -20,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="量化选股 API",
-    description="基于 TickFlow 行情数据的量化选股服务",
-    version="0.1.0",
+    description="基于 TickFlow 日K和 Tushare 资金流的单股量化评分服务",
+    version="1.0.0",
 )
 
 app.add_middleware(
@@ -31,13 +29,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    """Create tables on startup (first-run friendly; use Alembic later)."""
-    logger.info("creating database tables if needed")
-    Base.metadata.create_all(bind=engine)
 
 
 @app.get("/api/health", response_model=HealthOut, tags=["meta"])

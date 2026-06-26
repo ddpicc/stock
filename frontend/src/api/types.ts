@@ -1,6 +1,6 @@
 // Shared API types, mirroring the backend Pydantic schemas.
 
-export type Grade = "quality" | "watch";
+export type Grade = "quality" | "watch" | "weak";
 
 export interface Stock {
   code: string;
@@ -15,33 +15,69 @@ export interface ScoreResult {
   score: number;
   grade: Grade;
   factors: Record<string, unknown>;
-  priced_at?: string | null;
+  trade_date: string;
+  algorithm_version: string;
+  trend_score: number;
+  momentum_score: number;
+  slope: number;
+  data_sources: Record<string, string>;
+  price_bars: PriceBar[];
+  data_summary: ScoreDataSummary | null;
+  data_complete: boolean;
+  exclusion_reason: string | null;
 }
 
-export interface ScanResultItem {
-  stock_code: string;
-  stock_name: string;
-  score: number;
-  grade: Grade;
-  factors: Record<string, unknown>;
+export interface PriceBar {
+  trade_date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  amount: number;
+  net_amount: number;
+}
+
+export interface ScoreDataSummary {
+  bars_count: number;
+  latest_close: number;
+  change_pct: number | null;
+  volume: number;
+  amount: number;
+  net_amount: number;
+  net_amount_10d: number;
+  high_60d: number;
+  low_60d: number;
 }
 
 export interface ScanRun {
   id: number;
+  trade_date: string;
+  algorithm_version: string;
+  status: string;
+  total: number;
+  success_count: number;
+  excluded_count: number;
+  failed_count: number;
   started_at: string;
   finished_at: string | null;
-  status: "running" | "done" | "failed";
-  total: number;
-  quality_count: number;
   error: string | null;
 }
 
-export interface ScanRunDetail extends ScanRun {
-  results: ScanResultItem[];
+export interface ScanResult {
+  code: string;
+  name: string;
+  market: string;
+  score: number;
+  grade: Grade;
+  trend_score: number;
+  momentum_score: number;
+  slope: number;
+  trade_date: string;
+  algorithm_version: string;
 }
 
-export interface ScanTriggerResult {
-  run_id: number;
-  status: string;
-  message: string;
+export interface ScanLatest {
+  run: ScanRun | null;
+  results: ScanResult[];
 }

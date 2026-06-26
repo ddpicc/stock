@@ -15,16 +15,15 @@ def get_db() -> Generator[Session, None, None]:
     yield from _get_db()
 
 
-def get_scan_token(x_scan_token: str | None = Header(default=None)) -> None:
-    """Validate the X-Scan-Token header for protected scan endpoints.
-
-    Disabled (no-op) when SCAN_TOKEN is empty in the config.
-    """
+def require_scan_token(x_scan_token: str | None = Header(default=None)) -> None:
+    """Protect scan trigger endpoints called by external cron."""
     if not settings.scan_token:
-        # Token check disabled; allow the request through.
-        return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="未配置 SCAN_TOKEN，无法触发市场扫描",
+        )
     if x_scan_token != settings.scan_token:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing X-Scan-Token",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="扫描 Token 无效",
         )

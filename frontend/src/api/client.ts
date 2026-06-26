@@ -1,15 +1,9 @@
 import axios from "axios";
-import type {
-  ScanRun,
-  ScanRunDetail,
-  ScanTriggerResult,
-  ScoreResult,
-  Stock,
-} from "./types";
+import type { ScanLatest, ScanRun, ScoreResult, Stock } from "./types";
 
 const http = axios.create({
   baseURL: "/api",
-  timeout: 120_000, // daily scan can take a while
+  timeout: 30_000,
 });
 
 // Extract a friendly Chinese error message from an axios error.
@@ -38,26 +32,15 @@ export const api = {
       .then((r) => r.data);
   },
 
-  triggerScan(token: string): Promise<ScanTriggerResult> {
+  getLatestScan(limit = 20): Promise<ScanLatest> {
     return http
-      .post<ScanTriggerResult>(
-        "/scan/daily",
-        {},
-        { headers: { "X-Scan-Token": token } }
-      )
+      .get<ScanLatest>("/scan/latest", { params: { limit } })
       .then((r) => r.data);
   },
 
-  listRuns(): Promise<ScanRun[]> {
-    return http.get<ScanRun[]>("/scan/runs").then((r) => r.data);
-  },
-
-  getRun(
-    runId: number,
-    opts?: { grade?: "quality" | "watch"; limit?: number }
-  ): Promise<ScanRunDetail> {
+  listScanRuns(limit = 10): Promise<ScanRun[]> {
     return http
-      .get<ScanRunDetail>(`/scan/runs/${runId}`, { params: opts })
+      .get<ScanRun[]>("/scan/runs", { params: { limit } })
       .then((r) => r.data);
   },
 };

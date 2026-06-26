@@ -31,14 +31,41 @@ class Settings:
         )
     )
 
-    # Token required to trigger the daily scan via HTTP.
-    # Leave empty to disable the check (NOT recommended in production).
-    scan_token: str = field(default_factory=lambda: _env("SCAN_TOKEN", ""))
-
-    # TickFlow API key (starts with `tk_`). Required to fetch realtime quotes.
-    # Falls back to the SDK's own env var TICKFLOW_API_API_KEY when unset.
+    # TickFlow API key (starts with `tk_`) for metadata and daily K-lines.
     tickflow_api_key: str = field(
         default_factory=lambda: _env("TICKFLOW_API_KEY", "")
+    )
+
+    # Tushare token for main-fund flow history.
+    tushare_token: str = field(
+        default_factory=lambda: _env(
+            "TUSHARE_TOKEN", _env("TUshare_TOKEN", _env("TUSHARE_API_KEY", ""))
+        )
+    )
+
+    algorithm_version: str = field(
+        default_factory=lambda: _env("ALGORITHM_VERSION", "100002-v1")
+    )
+
+    algorithm_confirmed: bool = field(
+        default_factory=lambda: _env("ALGORITHM_CONFIRMED", "true").lower()
+        in {"1", "true", "yes", "on"}
+    )
+
+    history_bars: int = field(
+        default_factory=lambda: int(_env("HISTORY_BARS", "320"))
+    )
+
+    # Token required by the external cron trigger for market scans.
+    scan_token: str = field(default_factory=lambda: _env("SCAN_TOKEN", ""))
+
+    # Natural-day lookback for full-market scan input assembly.
+    scan_history_days: int = field(
+        default_factory=lambda: int(_env("SCAN_HISTORY_DAYS", "180"))
+    )
+
+    scan_top_limit: int = field(
+        default_factory=lambda: int(_env("SCAN_TOP_LIMIT", "20"))
     )
 
     # Comma-separated list of allowed CORS origins.
@@ -51,11 +78,6 @@ class Settings:
             ).split(",")
             if origin.strip()
         ]
-    )
-
-    # Minimum score (0-100) for a stock to be graded as quality.
-    quality_threshold: float = field(
-        default_factory=lambda: float(_env("QUALITY_THRESHOLD", "80"))
     )
 
     # Environment name (dev / prod), affects logging verbosity.

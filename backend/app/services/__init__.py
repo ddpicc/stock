@@ -1,1 +1,1 @@
-"""Service layer (TickFlow client, factor, scanner)."""
+"""Service layer for market data synchronization and scoring."""

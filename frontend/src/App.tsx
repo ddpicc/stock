@@ -1,32 +1,36 @@
 import { NavLink, Route, Routes } from "react-router-dom";
+import MarketScan from "./pages/MarketScan";
 import StockQuery from "./pages/StockQuery";
-import DailyScan from "./pages/DailyScan";
 
 export default function App() {
   return (
     <>
       <header className="app-header">
-        <span className="brand">📊 量化选股</span>
+        <span className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            Q
+          </span>
+          量化选股
+        </span>
         <nav>
           <NavLink
             to="/"
             end
             className={({ isActive }) => (isActive ? "active" : "")}
           >
-            单股查询
+            单股评分
           </NavLink>
-          {" | "}
           <NavLink
             to="/scan"
             className={({ isActive }) => (isActive ? "active" : "")}
           >
-            每日扫描
+            市场扫描
           </NavLink>
         </nav>
       </header>
       <Routes>
         <Route path="/" element={<StockQuery />} />
-        <Route path="/scan" element={<DailyScan />} />
+        <Route path="/scan" element={<MarketScan />} />
       </Routes>
     </>
   );
