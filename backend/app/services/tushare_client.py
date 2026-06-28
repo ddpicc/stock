@@ -1,4 +1,4 @@
-"""Tushare adapter for single-stock main-fund flow history."""
+"""Tushare adapter for A-share metadata, bars, and fund-flow history."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -9,6 +9,7 @@ from app.services.errors import DataSourceConfigurationError, DataSourceError
 
 
 SOURCE = "tushare_moneyflow"
+MARKET_SOURCE = "tushare_daily_adj_factor"
 _stock_basic_cache: list[dict[str, Any]] | None = None
 
 
@@ -82,10 +83,48 @@ def _get_pro():
     return ts.pro_api(settings.tushare_token)
 
 
-def get_money_flow_history(symbol: str, days: int = 180) -> list[dict[str, Any]]:
+def _normalize_daily_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw in records:
+        parsed = _parse_trade_date(raw.get("trade_date"))
+        ts_code = str(raw.get("ts_code") or "").strip().upper()
+        if parsed is None or not ts_code:
+            continue
+        rows.append(
+            {
+                "ts_code": ts_code,
+                "trade_date": parsed,
+                "open": float(raw.get("open") or 0),
+                "high": float(raw.get("high") or 0),
+                "low": float(raw.get("low") or 0),
+                "close": float(raw.get("close") or 0),
+                "volume": float(raw.get("vol") or 0),
+                "amount": float(raw.get("amount") or 0),
+            }
+        )
+    return rows
+
+
+def _normalize_adj_factor_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw in records:
+        parsed = _parse_trade_date(raw.get("trade_date"))
+        ts_code = str(raw.get("ts_code") or "").strip().upper()
+        factor = _to_float(raw.get("adj_factor"))
+        if parsed is None or not ts_code or factor is None:
+            continue
+        rows.append({"ts_code": ts_code, "trade_date": parsed, "adj_factor": factor})
+    return rows
+
+
+def get_money_flow_history(
+    symbol: str,
+    days: int = 180,
+    end_date: date | None = None,
+) -> list[dict[str, Any]]:
     """Return normalized recent main-fund flow rows for one A-share."""
     ts_code = to_ts_code(symbol)
-    end_date = date.today()
+    end_date = end_date or date.today()
     start_date = end_date - timedelta(days=days)
     try:
         pro = _get_pro()
@@ -169,6 +208,16 @@ def get_stock_basic() -> list[dict[str, Any]]:
     return records
 
 
+def get_stock_basic_by_code(code: str) -> dict[str, Any] | None:
+    normalized = code.strip()
+    if not normalized:
+        return None
+    for item in get_stock_basic():
+        if str(item.get("code") or "") == normalized:
+            return item
+    return None
+
+
 def search_stocks(keyword: str, limit: int = 20) -> list[dict[str, Any]]:
     """Fuzzy search A-shares by code, Tushare code, or Chinese name."""
     query = keyword.strip()
@@ -236,24 +285,25 @@ def get_daily_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
     required = {"ts_code", "trade_date", "open", "high", "low", "close"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 日线缺少必要字段")
-    rows: list[dict[str, Any]] = []
-    for raw in frame.to_dict(orient="records"):
-        parsed = _parse_trade_date(raw.get("trade_date"))
-        ts_code = str(raw.get("ts_code") or "").strip().upper()
-        if parsed is None or not ts_code:
-            continue
-        rows.append(
-            {
-                "ts_code": ts_code,
-                "trade_date": parsed,
-                "open": float(raw.get("open") or 0),
-                "high": float(raw.get("high") or 0),
-                "low": float(raw.get("low") or 0),
-                "close": float(raw.get("close") or 0),
-                "volume": float(raw.get("vol") or 0),
-                "amount": float(raw.get("amount") or 0),
-            }
+    return _normalize_daily_rows(frame.to_dict(orient="records"))
+
+
+def get_daily_history(ts_code: str, start_date: date, end_date: date) -> list[dict[str, Any]]:
+    """Return normalized daily bars for one stock over a date range."""
+    try:
+        frame = _get_pro().daily(
+            ts_code=to_ts_code(ts_code),
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+            fields="ts_code,trade_date,open,high,low,close,vol,amount",
         )
+    except Exception as exc:  # noqa: BLE001
+        raise DataSourceError(f"Tushare 单股日线查询失败: {exc}") from exc
+    required = {"ts_code", "trade_date", "open", "high", "low", "close"}
+    if frame is None or not required.issubset(frame.columns):
+        raise DataSourceError("Tushare 单股日线缺少必要字段")
+    rows = _normalize_daily_rows(frame.to_dict(orient="records"))
+    rows.sort(key=lambda item: item["trade_date"])
     return rows
 
 
@@ -269,14 +319,25 @@ def get_adj_factor_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
     required = {"ts_code", "trade_date", "adj_factor"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 复权因子缺少必要字段")
-    rows: list[dict[str, Any]] = []
-    for raw in frame.to_dict(orient="records"):
-        parsed = _parse_trade_date(raw.get("trade_date"))
-        ts_code = str(raw.get("ts_code") or "").strip().upper()
-        factor = _to_float(raw.get("adj_factor"))
-        if parsed is None or not ts_code or factor is None:
-            continue
-        rows.append({"ts_code": ts_code, "trade_date": parsed, "adj_factor": factor})
+    return _normalize_adj_factor_rows(frame.to_dict(orient="records"))
+
+
+def get_adj_factor_history(ts_code: str, start_date: date, end_date: date) -> list[dict[str, Any]]:
+    """Return normalized adjustment factors for one stock over a date range."""
+    try:
+        frame = _get_pro().adj_factor(
+            ts_code=to_ts_code(ts_code),
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+            fields="ts_code,trade_date,adj_factor",
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise DataSourceError(f"Tushare 单股复权因子查询失败: {exc}") from exc
+    required = {"ts_code", "trade_date", "adj_factor"}
+    if frame is None or not required.issubset(frame.columns):
+        raise DataSourceError("Tushare 单股复权因子缺少必要字段")
+    rows = _normalize_adj_factor_rows(frame.to_dict(orient="records"))
+    rows.sort(key=lambda item: item["trade_date"])
     return rows
 
 

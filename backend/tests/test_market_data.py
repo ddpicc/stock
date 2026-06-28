@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.algorithm.engine import DailyInput
 from app.database import Base
 from app.models import DailyBar, MoneyFlow, Stock
 from app.services import market_data
@@ -96,7 +97,7 @@ def test_single_stock_sync_uses_tickflow_and_tushare(monkeypatch):
             ]
         )
         monkeypatch.setattr(
-            market_data.tushare_client, "get_money_flow_history", lambda symbol: [
+            market_data.tushare_client, "get_money_flow_history", lambda symbol, **kwargs: [
                 {
                     "trade_date": first,
                     "net_amount": 100,
@@ -117,3 +118,79 @@ def test_single_stock_sync_uses_tickflow_and_tushare(monkeypatch):
     assert symbol == "600000.SH"
     assert [item.net_amount for item in flow_rows] == [100, 120]
     assert all(item.source == "tushare_moneyflow" for item in flow_rows)
+
+
+def test_tushare_aligned_daily_inputs_apply_forward_adjustment(monkeypatch):
+    stock = Stock(code="600000", symbol="600000.SH", name="浦发银行", market="主板")
+    first = date(2026, 6, 24)
+    second = date(2026, 6, 25)
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_daily_history",
+        lambda symbol, start_date, end_date: [
+            {
+                "ts_code": symbol,
+                "trade_date": first,
+                "open": 10,
+                "high": 11,
+                "low": 9,
+                "close": 10,
+                "volume": 100,
+                "amount": 1000,
+            },
+            {
+                "ts_code": symbol,
+                "trade_date": second,
+                "open": 20,
+                "high": 22,
+                "low": 18,
+                "close": 20,
+                "volume": 200,
+                "amount": 4000,
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_adj_factor_history",
+        lambda symbol, start_date, end_date: [
+            {"ts_code": symbol, "trade_date": first, "adj_factor": 2.0},
+            {"ts_code": symbol, "trade_date": second, "adj_factor": 4.0},
+        ],
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_money_flow_history",
+        lambda symbol, days, end_date=None: [
+            {"trade_date": first, "net_amount": 10.0, "raw": {}},
+            {"trade_date": second, "net_amount": 20.0, "raw": {}},
+        ],
+    )
+
+    rows = market_data.tushare_aligned_daily_inputs(stock, first, second)
+
+    assert rows[0].close == 5
+    assert rows[1].close == 20
+    assert rows[1].net_amount == 20
+
+
+def test_sync_stock_from_tushare_uses_stock_basic_cache(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_stock_basic_by_code",
+        lambda code: {
+            "code": code,
+            "ts_code": f"{code}.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+    )
+
+    with Session(engine) as db:
+        stock = market_data.sync_stock_from_tushare(db, "600000")
+
+    assert stock.symbol == "600000.SH"
+    assert stock.metadata_source == "tushare_stock_basic"

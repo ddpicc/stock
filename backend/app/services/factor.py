@@ -8,8 +8,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.algorithm import ScoringInput, score
+from app.config import settings
 from app.models import FactorSnapshot, Stock
-from app.services import market_data, tushare_client
+from app.services import tushare_client
 
 
 @dataclass
@@ -25,6 +26,15 @@ class FactorResult:
     slope: float
     factors: dict[str, Any] = field(default_factory=dict)
     exclusion_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SnapshotSources:
+    market: str = tushare_client.MARKET_SOURCE
+    money_flow: str = tushare_client.SOURCE
+
+
+DEFAULT_SNAPSHOT_SOURCES = SnapshotSources()
 
 
 def compute_from_input(data: ScoringInput) -> FactorResult:
@@ -43,10 +53,17 @@ def compute_from_input(data: ScoringInput) -> FactorResult:
 
 
 def compute_for_stock(db: Session, stock: Stock) -> FactorResult:
+    from app.services import market_data
+
     return compute_from_input(market_data.build_scoring_input(db, stock))
 
 
-def persist_snapshot(db: Session, stock: Stock, result: FactorResult) -> None:
+def persist_snapshot(
+    db: Session,
+    stock: Stock,
+    result: FactorResult,
+    sources: SnapshotSources = DEFAULT_SNAPSHOT_SOURCES,
+) -> FactorSnapshot:
     existing = (
         db.query(FactorSnapshot)
         .filter(
@@ -69,5 +86,44 @@ def persist_snapshot(db: Session, stock: Stock, result: FactorResult) -> None:
     snapshot.momentum_score = result.momentum_score
     snapshot.slope = result.slope
     snapshot.details = result.factors
-    snapshot.market_source = "tickflow"
-    snapshot.money_flow_source = tushare_client.SOURCE
+    snapshot.market_source = sources.market
+    snapshot.money_flow_source = sources.money_flow
+    return snapshot
+
+
+def get_latest_snapshot(
+    db: Session,
+    stock_code: str,
+    algorithm_version: str | None = None,
+) -> FactorSnapshot | None:
+    version = algorithm_version or settings.algorithm_version
+    return (
+        db.query(FactorSnapshot)
+        .filter(
+            FactorSnapshot.stock_code == stock_code,
+            FactorSnapshot.algorithm_version == version,
+        )
+        .order_by(FactorSnapshot.trade_date.desc())
+        .first()
+    )
+
+
+def list_snapshot_history(
+    db: Session,
+    stock_code: str,
+    algorithm_version: str | None = None,
+    limit: int | None = None,
+    start_date: date | None = None,
+) -> list[FactorSnapshot]:
+    version = algorithm_version or settings.algorithm_version
+    query = db.query(FactorSnapshot).filter(
+        FactorSnapshot.stock_code == stock_code,
+        FactorSnapshot.algorithm_version == version,
+    )
+    if start_date is not None:
+        query = query.filter(FactorSnapshot.trade_date >= start_date)
+    query = query.order_by(FactorSnapshot.trade_date.asc())
+    rows = query.all()
+    if limit is not None and len(rows) > limit:
+        return rows[-limit:]
+    return rows

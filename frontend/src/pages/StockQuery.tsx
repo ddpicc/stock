@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
-import type { PriceBar, ScoreResult, Stock } from "../api/types";
+import type {
+  PriceBar,
+  ScoreHistoryPoint,
+  ScoreResult,
+  Stock,
+} from "../api/types";
 import ScoreBadge from "../components/ScoreBadge";
 
-// Single-stock scoring page: type a code/name, get the live score.
+// Single-stock scoring page: type a code/name, get the latest persisted score.
 export default function StockQuery() {
   const [keyword, setKeyword] = useState("");
   const [suggestions, setSuggestions] = useState<Stock[]>([]);
@@ -118,7 +123,7 @@ export default function StockQuery() {
                 autoComplete="off"
               />
               <button className="btn" type="submit" disabled={loading}>
-                {loading ? "评分中" : "查询"}
+                {loading ? "读取中" : "查询"}
               </button>
             </div>
             {suggestions.length > 0 && (
@@ -139,17 +144,17 @@ export default function StockQuery() {
               </ul>
             )}
             {searching && <div className="helper-text">搜索中</div>}
-        </form>
-        {error && (
-          <div className="alert" role="alert">
-            {error}
-          </div>
-        )}
+          </form>
+          {error && (
+            <div className="alert" role="alert">
+              {error}
+            </div>
+          )}
         </div>
 
         <aside className="panel status-panel">
           <span className="status-label">当前状态</span>
-          <strong>{loading ? "正在计算" : result ? "已生成评分" : "等待查询"}</strong>
+          <strong>{loading ? "正在加载" : result ? "已生成评分" : "等待查询"}</strong>
           <p className="muted">
             {result
               ? `${result.trade_date} · ${result.algorithm_version}`
@@ -179,6 +184,11 @@ export default function StockQuery() {
                   ? "该股票被判定为弱势标的。"
                   : "该股票暂不满足优质条件，建议观望。"}
             </p>
+            {!result.data_complete && (
+              <div className="helper-text history-note">
+                历史评分仍在补齐中，当前展示的是已生成的最近分数序列。
+              </div>
+            )}
             {result.exclusion_reason && (
               <div className="alert" role="alert">
                 {result.exclusion_reason}
@@ -210,6 +220,8 @@ export default function StockQuery() {
 function MarketDataSection({ result }: { result: ScoreResult }) {
   const bars = result.price_bars ?? [];
   const summary = result.data_summary;
+  const history = result.score_history ?? [];
+  const latestHistory = history[history.length - 1] ?? null;
   if (!bars.length || !summary) return null;
   const recentRows = bars.slice(-10).reverse();
   const changeClass =
@@ -224,7 +236,7 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
         <div className="section-head">
           <div>
             <h3>近 80 日 K 线</h3>
-            <p className="muted">前复权日 K 与成交量</p>
+            <p className="muted">Tushare 对齐后的前复权日 K 与成交量</p>
           </div>
           <span className={`price-change ${changeClass}`}>
             {summary.change_pct === null
@@ -245,11 +257,29 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
             <DataPoint label="成交量" value={fmtCompact(summary.volume)} />
             <DataPoint label="成交额" value={fmtCompact(summary.amount)} />
             <DataPoint label="主力净流入" value={fmtCompact(summary.net_amount)} />
-            <DataPoint label="10日主力净流入" value={fmtCompact(summary.net_amount_10d)} />
+            <DataPoint
+              label="10日主力净流入"
+              value={fmtCompact(summary.net_amount_10d)}
+            />
             <DataPoint label="对齐数据" value={`${summary.bars_count} 日`} />
           </div>
         </div>
       </div>
+
+      {history.length > 0 && (
+        <div className="panel score-history-panel">
+          <div className="section-head">
+            <div>
+              <h3>近 30 日评分曲线</h3>
+              <p className="muted">每日预计算分数序列，可与 K 线按日期对照</p>
+            </div>
+            <span className="price-change score-pill">
+              最新 {latestHistory ? latestHistory.score.toFixed(0) : "--"} 分
+            </span>
+          </div>
+          <ScoreTrendChart history={history} />
+        </div>
+      )}
 
       <div className="panel recent-data-panel">
         <div className="section-head">
@@ -363,6 +393,69 @@ function CandlestickChart({ bars }: { bars: PriceBar[] }) {
       <text x={width - padX} y={296} textAnchor="end" className="chart-axis-label">
         {bars[bars.length - 1]?.trade_date}
       </text>
+    </svg>
+  );
+}
+
+function ScoreTrendChart({ history }: { history: ScoreHistoryPoint[] }) {
+  const width = 760;
+  const height = 220;
+  const padX = 18;
+  const padY = 18;
+  const minScore = Math.min(...history.map((item) => item.score), 0);
+  const maxScore = Math.max(...history.map((item) => item.score), 100);
+  const span = Math.max(maxScore - minScore, 1);
+  const step = (width - padX * 2) / Math.max(history.length - 1, 1);
+  const y = (value: number) =>
+    padY + ((maxScore - value) / span) * (height - padY * 2 - 18);
+  const path = history
+    .map((item, index) => {
+      const x = padX + index * step;
+      return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y(item.score).toFixed(2)}`;
+    })
+    .join(" ");
+
+  return (
+    <svg className="score-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img">
+      <title>近 30 日评分曲线</title>
+      {[0, 1, 2, 3, 4].map((line) => {
+        const score = minScore + (span / 4) * line;
+        const py = y(score);
+        return (
+          <g key={line}>
+            <line
+              x1={padX}
+              x2={width - padX}
+              y1={py}
+              y2={py}
+              className="chart-grid-line"
+            />
+            <text x={width - padX + 4} y={py + 4} className="chart-axis-label">
+              {score.toFixed(0)}
+            </text>
+          </g>
+        );
+      })}
+      <path d={path} className="score-line" />
+      {history.map((item, index) => {
+        const x = padX + index * step;
+        const cy = y(item.score);
+        return (
+          <g key={item.trade_date}>
+            <circle cx={x} cy={cy} r={3.5} className="score-point" />
+            {index === 0 || index === history.length - 1 ? (
+              <text
+                x={x}
+                y={height - 8}
+                textAnchor={index === 0 ? "start" : "end"}
+                className="chart-axis-label"
+              >
+                {item.trade_date}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
     </svg>
   );
 }

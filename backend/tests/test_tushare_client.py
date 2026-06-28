@@ -23,7 +23,7 @@ def test_tushare_history_is_normalized(monkeypatch):
     monkeypatch.setitem(sys.modules, "tushare", fake)
     monkeypatch.setattr(tushare_client.settings, "tushare_token", "token")
 
-    rows = tushare_client.get_money_flow_history("600000.SH")
+    rows = tushare_client.get_money_flow_history("600000.SH", end_date=date(2026, 6, 21))
 
     assert rows[0]["trade_date"] == date(2026, 6, 20)
     assert rows[0]["net_amount"] == 123.5
@@ -114,3 +114,57 @@ def test_tushare_batch_rows_are_normalized(monkeypatch):
     assert tushare_client.get_money_flow_by_trade_date(date(2026, 6, 25))[0][
         "net_amount"
     ] == 123
+
+
+def test_tushare_single_stock_history_helpers_are_normalized(monkeypatch):
+    daily_frame = pd.DataFrame(
+        [
+            {
+                "ts_code": "600000.SH",
+                "trade_date": "20260624",
+                "open": 10,
+                "high": 11,
+                "low": 9,
+                "close": 10.5,
+                "vol": 1000,
+                "amount": 10500,
+            }
+        ]
+    )
+    adj_frame = pd.DataFrame(
+        [{"ts_code": "600000.SH", "trade_date": "20260624", "adj_factor": 1.5}]
+    )
+    fake_pro = SimpleNamespace(
+        daily=lambda **kwargs: daily_frame,
+        adj_factor=lambda **kwargs: adj_frame,
+    )
+    fake = SimpleNamespace(pro_api=lambda token: fake_pro)
+    monkeypatch.setitem(sys.modules, "tushare", fake)
+    monkeypatch.setattr(tushare_client.settings, "tushare_token", "token")
+
+    daily_rows = tushare_client.get_daily_history(
+        "600000.SH", date(2026, 6, 1), date(2026, 6, 30)
+    )
+    adj_rows = tushare_client.get_adj_factor_history(
+        "600000.SH", date(2026, 6, 1), date(2026, 6, 30)
+    )
+
+    assert daily_rows[0]["trade_date"] == date(2026, 6, 24)
+    assert daily_rows[0]["volume"] == 1000
+    assert adj_rows[0]["adj_factor"] == 1.5
+
+
+def test_get_stock_basic_by_code_reads_cached_rows(monkeypatch):
+    monkeypatch.setattr(
+        tushare_client,
+        "get_stock_basic",
+        lambda: [
+            {"ts_code": "000001.SZ", "code": "000001", "name": "平安银行"},
+            {"ts_code": "600000.SH", "code": "600000", "name": "浦发银行"},
+        ],
+    )
+
+    row = tushare_client.get_stock_basic_by_code("600000")
+
+    assert row is not None
+    assert row["name"] == "浦发银行"

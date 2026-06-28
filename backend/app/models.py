@@ -119,7 +119,9 @@ class FactorSnapshot(Base):
     momentum_score: Mapped[float] = mapped_column(Float)
     slope: Mapped[float] = mapped_column(Float)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
-    market_source: Mapped[str] = mapped_column(String(32), default="tickflow")
+    market_source: Mapped[str] = mapped_column(
+        String(32), default="tushare_daily_adj_factor"
+    )
     money_flow_source: Mapped[str] = mapped_column(
         String(32), default="tushare_moneyflow"
     )

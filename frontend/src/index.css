@@ -446,7 +446,8 @@ table.data th {
   padding: 20px;
 }
 
-.recent-data-panel {
+.recent-data-panel,
+.score-history-panel {
   grid-column: 1 / -1;
 }
 
@@ -487,11 +488,19 @@ table.data th {
   color: var(--color-danger);
 }
 
-.kline-chart {
+.kline-chart,
+.score-trend-chart {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.kline-chart {
   min-height: 260px;
+}
+
+.score-trend-chart {
+  min-height: 180px;
 }
 
 .chart-grid-line {
@@ -530,6 +539,29 @@ table.data th {
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", monospace;
+}
+
+.score-line {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.score-point {
+  fill: #ffffff;
+  stroke: var(--color-primary);
+  stroke-width: 2;
+}
+
+.score-pill {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.history-note {
+  margin-top: 12px;
 }
 
 .key-data-list {

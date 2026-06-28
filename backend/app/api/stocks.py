@@ -19,6 +19,9 @@ from app.services.errors import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/stocks", tags=["stocks"])
 
+SCORE_HISTORY_LIMIT = 30
+DISPLAY_BAR_LIMIT = 80
+
 
 @router.get("/search", response_model=list[schemas.StockOut])
 def search(
@@ -54,11 +57,25 @@ def score_stock(
         from app.algorithm import ensure_algorithm_ready
 
         ensure_algorithm_ready()
-        stock = market_data.sync_single_stock(db, code)
-        result = factor.compute_for_stock(db, stock)
-        factor.persist_snapshot(db, stock, result)
-        db.commit()
-        display_rows = market_data.aligned_daily_inputs(db, stock)[-80:]
+        stock = market_data.sync_stock_from_tushare(db, code)
+        latest_snapshot = factor.get_latest_snapshot(db, stock.code)
+        if latest_snapshot is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="该股票暂无预计算评分，请先执行扫描或最近1个月历史回填",
+            )
+        history = factor.list_snapshot_history(
+            db,
+            stock.code,
+            limit=SCORE_HISTORY_LIMIT,
+        )
+        display_rows = market_data.recent_tushare_price_bars(
+            stock,
+            latest_snapshot.trade_date,
+            bars=DISPLAY_BAR_LIMIT,
+        )
+    except HTTPException:
+        raise
     except AlgorithmNotConfirmedError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -84,18 +101,29 @@ def score_stock(
         code=stock.code,
         name=stock.name,
         market=stock.market,
-        score=result.score,
-        grade=result.grade,
-        factors=result.factors,
-        trade_date=result.trade_date,
-        algorithm_version=result.algorithm_version,
-        trend_score=result.trend_score,
-        momentum_score=result.momentum_score,
-        slope=result.slope,
+        score=latest_snapshot.score,
+        grade=latest_snapshot.grade,
+        factors=latest_snapshot.details,
+        trade_date=latest_snapshot.trade_date,
+        algorithm_version=latest_snapshot.algorithm_version,
+        trend_score=latest_snapshot.trend_score,
+        momentum_score=latest_snapshot.momentum_score,
+        slope=latest_snapshot.slope,
         data_sources={
-            "market": "tickflow",
-            "money_flow": tushare_client.SOURCE,
+            "market": latest_snapshot.market_source,
+            "money_flow": latest_snapshot.money_flow_source,
         },
+        score_history=[
+            schemas.ScoreHistoryPointOut(
+                trade_date=item.trade_date,
+                score=item.score,
+                grade=item.grade,
+                trend_score=item.trend_score,
+                momentum_score=item.momentum_score,
+                slope=item.slope,
+            )
+            for item in history
+        ],
         price_bars=[
             schemas.PriceBarOut(
                 trade_date=row.trade_date,
@@ -110,7 +138,8 @@ def score_stock(
             for row in display_rows
         ],
         data_summary=_summary(display_rows),
-        exclusion_reason=result.exclusion_reason,
+        data_complete=len(history) >= min(SCORE_HISTORY_LIMIT, len(display_rows)),
+        exclusion_reason=None,
     )
 
 

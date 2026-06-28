@@ -31,6 +31,15 @@ class PriceBarOut(BaseModel):
     net_amount: float
 
 
+class ScoreHistoryPointOut(BaseModel):
+    trade_date: date
+    score: float = Field(..., ge=0, le=100)
+    grade: Literal["quality", "watch", "weak"]
+    trend_score: float
+    momentum_score: float
+    slope: float
+
+
 class ScoreDataSummaryOut(BaseModel):
     bars_count: int
     latest_close: float
@@ -44,7 +53,7 @@ class ScoreDataSummaryOut(BaseModel):
 
 
 class ScoreOut(BaseModel):
-    """Single-stock score result (computed on the fly, not persisted)."""
+    """Single-stock latest persisted score plus recent score history."""
 
     code: str
     name: str
@@ -58,6 +67,7 @@ class ScoreOut(BaseModel):
     momentum_score: float
     slope: float
     data_sources: dict[str, str]
+    score_history: list[ScoreHistoryPointOut] = []
     price_bars: list[PriceBarOut] = []
     data_summary: ScoreDataSummaryOut | None = None
     data_complete: bool = True

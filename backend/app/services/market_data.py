@@ -1,8 +1,8 @@
 """Synchronize and assemble normalized scoring data."""
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, Iterable
 
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,9 @@ from app.config import settings
 from app.models import DailyBar, MoneyFlow, Stock
 from app.services import tickflow_client, tushare_client
 from app.services.errors import DataIncompleteError, DataSourceError
+
+
+DEFAULT_DISPLAY_BARS = 80
 
 
 def _parse_date(value: Any) -> date | None:
@@ -38,6 +41,78 @@ def upsert_stock(db: Session, instrument: dict[str, Any]) -> Stock:
     stock.is_st = "ST" in name.upper()
     stock.metadata_source = "tickflow"
     return stock
+
+
+def upsert_stock_from_tushare(db: Session, basic: dict[str, Any]) -> Stock:
+    code = str(basic.get("code") or "")
+    symbol = str(basic.get("ts_code") or "")
+    if not code or not symbol:
+        raise DataSourceError("Tushare 股票基础信息缺少 code 或 ts_code")
+    stock = db.get(Stock, code)
+    if stock is None:
+        stock = Stock(code=code, symbol=symbol)
+        db.add(stock)
+    name = str(basic.get("name") or "")
+    stock.symbol = symbol
+    stock.name = name
+    stock.market = str(basic.get("market") or "")
+    stock.listing_date = _parse_date(basic.get("list_date"))
+    stock.is_st = "ST" in name.upper()
+    stock.metadata_source = "tushare_stock_basic"
+    return stock
+
+
+def sync_stock_from_tushare(db: Session, code: str) -> Stock:
+    basic = tushare_client.get_stock_basic_by_code(code)
+    if not basic:
+        raise DataSourceError(f"Tushare 未找到股票: {code}")
+    stock = upsert_stock_from_tushare(db, basic)
+    db.commit()
+    db.refresh(stock)
+    return stock
+
+
+def latest_adj_factor(
+    factors: dict[date, float], trade_dates: Iterable[date]
+) -> float | None:
+    for trade_date in reversed(list(trade_dates)):
+        factor = factors.get(trade_date)
+        if factor and factor > 0:
+            return factor
+    return None
+
+
+# Shared by Tushare batch scan and single-stock display paths.
+def aligned_rows(
+    trade_dates: Iterable[date],
+    daily_rows: dict[date, dict[str, Any]],
+    adj_factors: dict[date, float],
+    flows: dict[date, float],
+    latest_adj: float | None,
+) -> list[DailyInput]:
+    if not latest_adj:
+        return []
+    rows: list[DailyInput] = []
+    for trade_date in trade_dates:
+        daily = daily_rows.get(trade_date)
+        adj = adj_factors.get(trade_date)
+        flow = flows.get(trade_date)
+        if not daily or not adj or flow is None:
+            continue
+        ratio = adj / latest_adj
+        rows.append(
+            DailyInput(
+                trade_date=trade_date,
+                open=daily["open"] * ratio,
+                high=daily["high"] * ratio,
+                low=daily["low"] * ratio,
+                close=daily["close"] * ratio,
+                volume=daily["volume"],
+                amount=daily["amount"],
+                net_amount=flow,
+            )
+        )
+    return rows
 
 
 def _upsert_daily_bars(
@@ -160,3 +235,42 @@ def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
 def aligned_daily_inputs(db: Session, stock: Stock) -> tuple[DailyInput, ...]:
     """Return cached aligned OHLCV + money-flow rows for API display."""
     return build_scoring_input(db, stock).rows
+
+
+def tushare_aligned_daily_inputs(
+    stock: Stock,
+    start_date: date,
+    end_date: date,
+) -> tuple[DailyInput, ...]:
+    daily = tushare_client.get_daily_history(stock.symbol, start_date, end_date)
+    factors = tushare_client.get_adj_factor_history(stock.symbol, start_date, end_date)
+    lookback_days = max((end_date - start_date).days + 5, 40)
+    flows = tushare_client.get_money_flow_history(
+        stock.symbol,
+        days=lookback_days,
+        end_date=end_date,
+    )
+    trade_dates = sorted({row["trade_date"] for row in daily})
+    daily_by_date = {row["trade_date"]: row for row in daily}
+    factor_by_date = {row["trade_date"]: row["adj_factor"] for row in factors}
+    flow_by_date = {row["trade_date"]: row["net_amount"] for row in flows}
+    rows = aligned_rows(
+        trade_dates,
+        daily_by_date,
+        factor_by_date,
+        flow_by_date,
+        latest_adj_factor(factor_by_date, trade_dates),
+    )
+    return tuple(rows)
+
+
+def recent_tushare_price_bars(
+    stock: Stock,
+    end_date: date,
+    bars: int = DEFAULT_DISPLAY_BARS,
+) -> tuple[DailyInput, ...]:
+    start_date = end_date - timedelta(days=max(bars * 2, 90))
+    rows = tushare_aligned_daily_inputs(stock, start_date, end_date)
+    if not rows:
+        return tuple()
+    return rows[-bars:]

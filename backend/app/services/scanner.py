@@ -13,13 +13,13 @@ from sqlalchemy.orm import Session
 from app.algorithm.engine import DailyInput, ScoringInput
 from app.config import settings
 from app.models import ScanResult, ScanRun, Stock
-from app.services import factor, tushare_client
+from app.services import factor, market_data, tushare_client
 from app.services.errors import DataIncompleteError, DataSourceError
 
 logger = logging.getLogger(__name__)
 
 SCAN_SOURCES = {
-    "market": "tushare_daily_adj_factor",
+    "market": tushare_client.MARKET_SOURCE,
     "money_flow": tushare_client.SOURCE,
 }
 
@@ -28,6 +28,12 @@ SCAN_SOURCES = {
 class ScanInputBundle:
     stock: dict[str, Any]
     rows: tuple[DailyInput, ...]
+
+
+@dataclass(frozen=True)
+class ScoredBundle:
+    scan_result: ScanResult
+    factor_result: factor.FactorResult | None = None
 
 
 def latest_completed_run(db: Session) -> ScanRun | None:
@@ -101,9 +107,16 @@ def run_daily_scan(db: Session) -> ScanRun:
     try:
         bundles = _build_scan_inputs(trade_dates)
         run.total = len(bundles)
+        _upsert_scan_stocks(db, [bundle.stock for bundle in bundles])
+        db.flush()
         results: list[ScanResult] = []
         for bundle in bundles:
-            results.append(_score_bundle(run, bundle))
+            scored = _score_bundle(run, bundle)
+            results.append(scored.scan_result)
+            if scored.scan_result.status == "scored" and scored.factor_result is not None:
+                stock = db.get(Stock, bundle.stock["code"])
+                if stock is not None:
+                    factor.persist_snapshot(db, stock, scored.factor_result)
 
         run.success_count = sum(1 for item in results if item.status == "scored")
         run.excluded_count = sum(1 for item in results if item.status == "excluded")
@@ -111,7 +124,6 @@ def run_daily_scan(db: Session) -> ScanRun:
         run.status = "done"
         run.finished_at = datetime.now(timezone.utc)
         db.add_all(results)
-        _upsert_scan_stocks(db, [bundle.stock for bundle in bundles])
         db.commit()
         db.refresh(run)
         return run
@@ -158,8 +170,8 @@ def _build_scan_inputs(trade_dates: list[date]) -> list[ScanInputBundle]:
 
     bundles: list[ScanInputBundle] = []
     for ts_code, stock in stock_by_ts_code.items():
-        latest_adj = _latest_adj_factor(adj_by_stock[ts_code], trade_dates)
-        rows = _aligned_rows(
+        latest_adj = market_data.latest_adj_factor(adj_by_stock[ts_code], trade_dates)
+        rows = market_data.aligned_rows(
             trade_dates,
             daily_by_stock[ts_code],
             adj_by_stock[ts_code],
@@ -175,49 +187,7 @@ def _is_scan_candidate(stock: dict[str, Any]) -> bool:
     return ts_code.endswith((".SH", ".SZ", ".BJ"))
 
 
-def _latest_adj_factor(
-    factors: dict[date, float], trade_dates: list[date]
-) -> float | None:
-    for trade_date in reversed(trade_dates):
-        factor = factors.get(trade_date)
-        if factor and factor > 0:
-            return factor
-    return None
-
-
-def _aligned_rows(
-    trade_dates: list[date],
-    daily_rows: dict[date, dict[str, Any]],
-    adj_factors: dict[date, float],
-    flows: dict[date, float],
-    latest_adj: float | None,
-) -> list[DailyInput]:
-    if not latest_adj:
-        return []
-    rows: list[DailyInput] = []
-    for trade_date in trade_dates:
-        daily = daily_rows.get(trade_date)
-        adj = adj_factors.get(trade_date)
-        flow = flows.get(trade_date)
-        if not daily or not adj or flow is None:
-            continue
-        ratio = adj / latest_adj
-        rows.append(
-            DailyInput(
-                trade_date=trade_date,
-                open=daily["open"] * ratio,
-                high=daily["high"] * ratio,
-                low=daily["low"] * ratio,
-                close=daily["close"] * ratio,
-                volume=daily["volume"],
-                amount=daily["amount"],
-                net_amount=flow,
-            )
-        )
-    return rows
-
-
-def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScanResult:
+def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
     stock = bundle.stock
     code = stock["code"]
     stock_name = str(stock.get("name") or "")
@@ -233,10 +203,12 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScanResult:
     try:
         normalized_name = stock_name.upper()
         if "ST" in normalized_name or "退" in stock_name:
-            return ScanResult(
-                **base,
-                status="excluded",
-                exclusion_reason="名称含ST或退，按扫描规则剔除",
+            return ScoredBundle(
+                scan_result=ScanResult(
+                    **base,
+                    status="excluded",
+                    exclusion_reason="名称含ST或退，按扫描规则剔除",
+                )
             )
         if len(bundle.rows) < 79:
             raise DataIncompleteError(
@@ -253,24 +225,35 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScanResult:
             )
         )
         status = "excluded" if result.exclusion_reason else "scored"
-        return ScanResult(
-            **base,
-            status=status,
-            score=result.score,
-            grade=result.grade,
-            trend_score=result.trend_score,
-            momentum_score=result.momentum_score,
-            slope=result.slope,
-            exclusion_reason=result.exclusion_reason,
-            factors=result.factors,
+        return ScoredBundle(
+            scan_result=ScanResult(
+                **base,
+                status=status,
+                score=result.score,
+                grade=result.grade,
+                trend_score=result.trend_score,
+                momentum_score=result.momentum_score,
+                slope=result.slope,
+                exclusion_reason=result.exclusion_reason,
+                factors=result.factors,
+            ),
+            factor_result=result if status == "scored" else None,
         )
     except DataIncompleteError as exc:
-        return ScanResult(**base, status="excluded", exclusion_reason=str(exc))
+        return ScoredBundle(
+            scan_result=ScanResult(**base, status="excluded", exclusion_reason=str(exc))
+        )
     except ValueError as exc:
-        return ScanResult(**base, status="excluded", exclusion_reason=str(exc))
+        return ScoredBundle(
+            scan_result=ScanResult(**base, status="excluded", exclusion_reason=str(exc))
+        )
     except Exception as exc:  # noqa: BLE001
         logger.exception("scan stock failed: %s", code)
-        return ScanResult(**base, status="failed", exclusion_reason=str(exc)[:1000])
+        return ScoredBundle(
+            scan_result=ScanResult(
+                **base, status="failed", exclusion_reason=str(exc)[:1000]
+            )
+        )
 
 
 def _parse_list_date(value: Any) -> date | None:

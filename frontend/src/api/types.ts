@@ -8,6 +8,15 @@ export interface Stock {
   market: string;
 }
 
+export interface ScoreHistoryPoint {
+  trade_date: string;
+  score: number;
+  grade: Grade;
+  trend_score: number;
+  momentum_score: number;
+  slope: number;
+}
+
 export interface ScoreResult {
   code: string;
   name: string;
@@ -21,6 +30,7 @@ export interface ScoreResult {
   momentum_score: number;
   slope: number;
   data_sources: Record<string, string>;
+  score_history: ScoreHistoryPoint[];
   price_bars: PriceBar[];
   data_summary: ScoreDataSummary | null;
   data_complete: boolean;
