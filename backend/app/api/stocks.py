@@ -1,13 +1,16 @@
 """Stock search and single-stock score endpoints."""
 from __future__ import annotations
 
+from datetime import datetime
 import logging
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app import schemas
 from app.algorithm import AlgorithmNotConfirmedError
+from app.algorithm.turning_points import detect_daily_turning_points
 from app.deps import get_db
 from app.services import factor, market_data, tickflow_client, tushare_client
 from app.services.errors import (
@@ -21,6 +24,8 @@ router = APIRouter(prefix="/stocks", tags=["stocks"])
 
 SCORE_HISTORY_LIMIT = 30
 DISPLAY_BAR_LIMIT = 80
+TURNING_POINT_CALC_BAR_LIMIT = 180
+LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 @router.get("/search", response_model=list[schemas.StockOut])
@@ -69,11 +74,15 @@ def score_stock(
             stock.code,
             limit=SCORE_HISTORY_LIMIT,
         )
-        display_rows = market_data.recent_tushare_price_bars(
+        chart_end_date = datetime.now(LOCAL_TIMEZONE).date()
+        calculation_rows = market_data.recent_tushare_price_bars(
             stock,
-            latest_snapshot.trade_date,
-            bars=DISPLAY_BAR_LIMIT,
+            chart_end_date,
+            bars=TURNING_POINT_CALC_BAR_LIMIT,
         )
+        display_rows = calculation_rows[-DISPLAY_BAR_LIMIT:]
+        display_dates = {row.trade_date for row in display_rows}
+        turning_result = detect_daily_turning_points(calculation_rows)
     except HTTPException:
         raise
     except AlgorithmNotConfirmedError as exc:
@@ -136,6 +145,31 @@ def score_stock(
                 net_amount=row.net_amount,
             )
             for row in display_rows
+        ],
+        macd_points=[
+            schemas.MacdPointOut(
+                trade_date=item.trade_date,
+                dif=item.dif,
+                dea=item.dea,
+                v_dif=item.v_dif,
+                a_dif=item.a_dif,
+            )
+            for item in turning_result.macd_points
+            if item.trade_date in display_dates
+        ],
+        turning_points=[
+            schemas.TurningPointOut(
+                trade_date=item.trade_date,
+                direction=item.direction,
+                confidence=item.confidence,
+                v_dif=item.v_dif,
+                a_dif=item.a_dif,
+                dif=item.dif,
+                dea=item.dea,
+                threshold=item.threshold,
+            )
+            for item in turning_result.turning_points
+            if item.trade_date in display_dates
         ],
         data_summary=_summary(display_rows),
         data_complete=len(history) >= min(SCORE_HISTORY_LIMIT, len(display_rows)),

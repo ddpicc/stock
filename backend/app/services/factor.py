@@ -63,16 +63,18 @@ def persist_snapshot(
     stock: Stock,
     result: FactorResult,
     sources: SnapshotSources = DEFAULT_SNAPSHOT_SOURCES,
+    existing: FactorSnapshot | None = None,
 ) -> FactorSnapshot:
-    existing = (
-        db.query(FactorSnapshot)
-        .filter(
-            FactorSnapshot.stock_code == stock.code,
-            FactorSnapshot.trade_date == result.trade_date,
-            FactorSnapshot.algorithm_version == result.algorithm_version,
+    if existing is None:
+        existing = (
+            db.query(FactorSnapshot)
+            .filter(
+                FactorSnapshot.stock_code == stock.code,
+                FactorSnapshot.trade_date == result.trade_date,
+                FactorSnapshot.algorithm_version == result.algorithm_version,
+            )
+            .one_or_none()
         )
-        .one_or_none()
-    )
     snapshot = existing or FactorSnapshot(
         stock_code=stock.code,
         trade_date=result.trade_date,

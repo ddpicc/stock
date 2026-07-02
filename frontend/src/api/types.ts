@@ -32,6 +32,8 @@ export interface ScoreResult {
   data_sources: Record<string, string>;
   score_history: ScoreHistoryPoint[];
   price_bars: PriceBar[];
+  macd_points: MacdPoint[];
+  turning_points: TurningPoint[];
   data_summary: ScoreDataSummary | null;
   data_complete: boolean;
   exclusion_reason: string | null;
@@ -46,6 +48,25 @@ export interface PriceBar {
   volume: number;
   amount: number;
   net_amount: number;
+}
+
+export interface MacdPoint {
+  trade_date: string;
+  dif: number;
+  dea: number;
+  v_dif: number;
+  a_dif: number;
+}
+
+export interface TurningPoint {
+  trade_date: string;
+  direction: "up" | "down";
+  confidence: number;
+  v_dif: number;
+  a_dif: number;
+  dif: number;
+  dea: number;
+  threshold: number;
 }
 
 export interface ScoreDataSummary {
@@ -88,6 +109,21 @@ export interface ScanResult {
 }
 
 export interface ScanLatest {
+  requested_trade_date: string | null;
+  resolved_trade_date: string | null;
+  fallback_applied: boolean;
   run: ScanRun | null;
   results: ScanResult[];
+}
+
+export interface ScanTrigger {
+  run_id: number;
+  status: string;
+  trade_date: string;
+  algorithm_version: string;
+  message: string;
+}
+
+export interface ScanTradeDates {
+  trade_dates: string[];
 }

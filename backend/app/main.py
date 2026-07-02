@@ -1,11 +1,12 @@
 """FastAPI application entrypoint."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import api_router
+from app.api import api_router, scan
 from app.config import settings
 from app.schemas import HealthOut
 
@@ -16,10 +17,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scan.recover_unfinished_scan_runs()
+    yield
+
+
 app = FastAPI(
     title="量化选股 API",
     description="基于 TickFlow 日K和 Tushare 资金流的单股量化评分服务",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

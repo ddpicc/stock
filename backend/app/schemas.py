@@ -31,6 +31,25 @@ class PriceBarOut(BaseModel):
     net_amount: float
 
 
+class MacdPointOut(BaseModel):
+    trade_date: date
+    dif: float
+    dea: float
+    v_dif: float
+    a_dif: float
+
+
+class TurningPointOut(BaseModel):
+    trade_date: date
+    direction: Literal["up", "down"]
+    confidence: float = Field(..., ge=0, le=1)
+    v_dif: float
+    a_dif: float
+    dif: float
+    dea: float
+    threshold: float
+
+
 class ScoreHistoryPointOut(BaseModel):
     trade_date: date
     score: float = Field(..., ge=0, le=100)
@@ -69,6 +88,8 @@ class ScoreOut(BaseModel):
     data_sources: dict[str, str]
     score_history: list[ScoreHistoryPointOut] = []
     price_bars: list[PriceBarOut] = []
+    macd_points: list[MacdPointOut] = []
+    turning_points: list[TurningPointOut] = []
     data_summary: ScoreDataSummaryOut | None = None
     data_complete: bool = True
     exclusion_reason: str | None = None
@@ -82,6 +103,14 @@ class ScanTriggerOut(BaseModel):
     message: str
 
 
+class ScanTriggerIn(BaseModel):
+    trade_date: date | None = None
+
+
+class ScanCancelIn(BaseModel):
+    reason: str | None = None
+
+
 class ScanRunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,6 +119,9 @@ class ScanRunOut(BaseModel):
     algorithm_version: str
     status: str
     total: int
+    quality_count: int = 0
+    watch_count: int = 0
+    weak_count: int = 0
     success_count: int
     excluded_count: int
     failed_count: int
@@ -112,5 +144,12 @@ class ScanResultOut(BaseModel):
 
 
 class ScanLatestOut(BaseModel):
+    requested_trade_date: date | None = None
+    resolved_trade_date: date | None = None
+    fallback_applied: bool = False
     run: ScanRunOut | None
     results: list[ScanResultOut]
+
+
+class ScanTradeDatesOut(BaseModel):
+    trade_dates: list[date]

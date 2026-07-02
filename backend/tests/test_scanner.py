@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.algorithm.engine import DailyInput
@@ -78,6 +79,90 @@ def test_run_daily_scan_returns_existing_done_run(monkeypatch):
 
     assert returned.id == run.id
     assert returned.status == "done"
+
+
+def test_run_scan_uses_specified_trade_date(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 24)
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows(80),
+    )
+    monkeypatch.setattr(
+        scanner,
+        "_scan_trade_dates",
+        lambda end_date=None: [date(2026, 6, 23), trade_date],
+    )
+    monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
+
+    with Session(engine) as db:
+        run = scanner.run_scan(db, trade_date)
+
+    assert run.status == "done"
+    assert run.trade_date == trade_date
+
+
+def test_enqueue_scan_marks_run_queued(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 24)
+    monkeypatch.setattr(
+        scanner,
+        "_scan_trade_dates",
+        lambda end_date=None: [date(2026, 6, 23), trade_date],
+    )
+
+    with Session(engine) as db:
+        run = scanner.enqueue_scan(db, trade_date)
+
+    assert run.status == "queued"
+    assert run.trade_date == trade_date
+
+
+def test_cancel_run_marks_running_task_failed():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        run = ScanRun(
+            trade_date=date(2026, 6, 25),
+            algorithm_version="100002-v1",
+            status="running",
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+
+        cancelled = scanner.cancel_run(db, run.id, "测试取消")
+
+    assert cancelled.status == "failed"
+    assert cancelled.error == "测试取消"
+    assert cancelled.finished_at is not None
+
+
+def test_cancel_run_marks_queued_task_failed():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        run = ScanRun(
+            trade_date=date(2026, 6, 25),
+            algorithm_version="100002-v1",
+            status="queued",
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+
+        cancelled = scanner.cancel_run(db, run.id, "测试取消")
+
+    assert cancelled.status == "failed"
+    assert cancelled.error == "测试取消"
 
 
 def test_latest_top_results_are_sorted_by_score():
@@ -206,3 +291,114 @@ def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
     assert len(snapshots) == 1
     assert snapshots[0].stock_code == "600000"
     assert snapshots[0].market_source == "tushare_daily_adj_factor"
+
+
+def test_execute_scan_releases_transaction_before_bulk_fetch(monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows(80),
+    )
+    observed = {}
+
+    def fake_build_scan_inputs(dates):
+        observed["in_transaction_before_fetch"] = db.in_transaction()
+        return [bundle]
+
+    monkeypatch.setattr(scanner, "_build_scan_inputs", fake_build_scan_inputs)
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+
+    with Session(engine) as db:
+        run, trade_dates, _ = scanner.start_scan(db, trade_date, queued=True)
+        scanner.execute_scan(db, run.id, trade_dates=trade_dates)
+
+    assert observed["in_transaction_before_fetch"] is False
+
+
+def test_execute_scan_marks_run_failed_when_progress_commit_drops_connection(
+    monkeypatch,
+):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows(80),
+    )
+    monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+
+    with Session(engine) as db:
+        run, trade_dates, _ = scanner.start_scan(db, trade_date, queued=True)
+        original_commit = db.commit
+        state = {"raised": False}
+
+        def flaky_commit():
+            current_run = scanner.get_run(db, run.id)
+            if (
+                current_run is not None
+                and current_run.total > 0
+                and not state["raised"]
+            ):
+                state["raised"] = True
+                raise OperationalError(
+                    "UPDATE scan_runs SET total = 1",
+                    {},
+                    Exception("server closed the connection unexpectedly"),
+                )
+            return original_commit()
+
+        monkeypatch.setattr(db, "commit", flaky_commit)
+
+        returned = scanner.execute_scan(db, run.id, trade_dates=trade_dates)
+        refreshed = scanner.get_run(db, run.id)
+
+    assert state["raised"] is True
+    assert returned.status == "failed"
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+    assert "server closed the connection unexpectedly" in (refreshed.error or "")
+
+
+def test_unfinished_runs_lists_queued_and_running():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add_all(
+            [
+                ScanRun(
+                    trade_date=date(2026, 6, 23),
+                    algorithm_version="100002-v1",
+                    status="queued",
+                ),
+                ScanRun(
+                    trade_date=date(2026, 6, 24),
+                    algorithm_version="100002-v1",
+                    status="running",
+                ),
+                ScanRun(
+                    trade_date=date(2026, 6, 25),
+                    algorithm_version="100002-v1",
+                    status="done",
+                ),
+            ]
+        )
+        db.commit()
+
+        runs = scanner.unfinished_runs(db)
+
+    assert [run.status for run in runs] == ["queued", "running"]

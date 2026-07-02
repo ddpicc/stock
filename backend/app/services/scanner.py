@@ -17,6 +17,8 @@ from app.services import factor, market_data, tushare_client
 from app.services.errors import DataIncompleteError, DataSourceError
 
 logger = logging.getLogger(__name__)
+QUERY_CHUNK_SIZE = 500
+PROGRESS_COMMIT_EVERY = 100
 
 SCAN_SOURCES = {
     "market": tushare_client.MARKET_SOURCE,
@@ -37,9 +39,26 @@ class ScoredBundle:
 
 
 def latest_completed_run(db: Session) -> ScanRun | None:
+    return completed_run_for_date(db)
+
+
+def completed_run_for_date(
+    db: Session,
+    trade_date: date | None = None,
+) -> ScanRun | None:
+    query = db.query(ScanRun).filter(ScanRun.status == "done")
+    if trade_date is not None:
+        query = query.filter(ScanRun.trade_date == trade_date)
+    return query.order_by(desc(ScanRun.trade_date), desc(ScanRun.finished_at)).first()
+
+
+def latest_completed_run_on_or_before(db: Session, trade_date: date) -> ScanRun | None:
     return (
         db.query(ScanRun)
-        .filter(ScanRun.status == "done")
+        .filter(
+            ScanRun.status == "done",
+            ScanRun.trade_date <= trade_date,
+        )
         .order_by(desc(ScanRun.trade_date), desc(ScanRun.finished_at))
         .first()
     )
@@ -68,32 +87,104 @@ def recent_runs(db: Session, limit: int = 20) -> list[ScanRun]:
     )
 
 
+def recent_trade_dates(
+    limit: int = 120,
+    end_date: date | None = None,
+) -> list[date]:
+    target_end = end_date or date.today()
+    window_days = max(settings.scan_history_days, limit * 2)
+    dates: list[date] = []
+    while len(dates) < limit and window_days <= 3650:
+        start = target_end - timedelta(days=window_days)
+        dates = tushare_client.get_trade_dates(start, target_end)
+        window_days *= 2
+    return list(reversed(dates[-limit:]))
+
+
+def is_trade_date(target: date) -> bool:
+    return target in _scan_trade_dates(target)
+
+
+def get_run(db: Session, run_id: int) -> ScanRun | None:
+    return db.get(ScanRun, run_id)
+
+
+def cancel_run(
+    db: Session,
+    run_id: int,
+    reason: str | None = None,
+) -> ScanRun:
+    run = get_run(db, run_id)
+    if run is None:
+        raise ValueError(f"扫描任务不存在: {run_id}")
+    if run.status not in {"queued", "running"}:
+        raise RuntimeError(f"扫描任务当前状态为 {run.status}，不可取消")
+    run.status = "failed"
+    run.error = (reason or "任务已手动取消")[:2000]
+    run.finished_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
 def run_daily_scan(db: Session) -> ScanRun:
     """Run or return the idempotent scan for the latest trading day."""
-    trade_dates = _scan_trade_dates()
-    trade_date = trade_dates[-1]
+    return run_scan(db)
+
+
+def run_scan(db: Session, trade_date: date | None = None) -> ScanRun:
+    run, trade_dates, should_execute = start_scan(db, trade_date)
+    if not should_execute:
+        return run
+    return execute_scan(db, run.id, trade_dates=trade_dates)
+
+
+def enqueue_scan(db: Session, trade_date: date | None = None) -> ScanRun:
+    run, _, _ = start_scan(db, trade_date, queued=True)
+    return run
+
+
+def start_scan(
+    db: Session,
+    trade_date: date | None = None,
+    queued: bool = False,
+) -> tuple[ScanRun, list[date], bool]:
+    trade_dates = (
+        _scan_trade_dates()
+        if trade_date is None
+        else _scan_trade_dates(trade_date)
+    )
+    target_trade_date = trade_date or trade_dates[-1]
+    if target_trade_date not in trade_dates:
+        raise ValueError(
+            f"{target_trade_date.isoformat()} 不是可扫描交易日，"
+            "请改选交易日内的 A 股开市日期"
+        )
     existing = (
         db.query(ScanRun)
         .filter(
-            ScanRun.trade_date == trade_date,
+            ScanRun.trade_date == target_trade_date,
             ScanRun.algorithm_version == settings.algorithm_version,
         )
         .one_or_none()
     )
-    if existing and existing.status in {"running", "done"}:
-        return existing
+    if existing and existing.status in {"queued", "running", "done"}:
+        return existing, trade_dates, False
 
     run = existing or ScanRun(
-        trade_date=trade_date,
+        trade_date=target_trade_date,
         algorithm_version=settings.algorithm_version,
         data_sources=SCAN_SOURCES,
     )
-    run.status = "running"
+    run.status = "queued" if queued else "running"
     run.error = None
     run.started_at = datetime.now(timezone.utc)
     run.finished_at = None
     run.data_sources = SCAN_SOURCES
     run.total = 0
+    run.quality_count = 0
+    run.watch_count = 0
+    run.weak_count = 0
     run.success_count = 0
     run.excluded_count = 0
     run.failed_count = 0
@@ -103,32 +194,106 @@ def run_daily_scan(db: Session) -> ScanRun:
         db.query(ScanResult).filter(ScanResult.run_id == run.id).delete()
     db.commit()
     db.refresh(run)
+    return run, trade_dates, True
 
+
+def execute_scan(
+    db: Session,
+    run_id: int,
+    trade_dates: list[date] | None = None,
+) -> ScanRun:
+    run = get_run(db, run_id)
+    if run is None:
+        raise ValueError(f"扫描任务不存在: {run_id}")
+    if run.status == "done":
+        return run
+    if run.status not in {"queued", "running"}:
+        return run
+    target_trade_date = run.trade_date
+    trade_dates = trade_dates or _scan_trade_dates(target_trade_date)
+    # Bulk Tushare fetches can take long enough for the DB side to drop an idle
+    # checked-out connection. End the current transaction before remote I/O and
+    # reacquire a fresh connection when we are ready to persist progress again.
+    db.rollback()
     try:
+        if run.status != "running":
+            run.status = "running"
+            run.error = None
+            run.started_at = datetime.now(timezone.utc)
+            run.finished_at = None
+            db.commit()
+            db.refresh(run)
+            db.rollback()
         bundles = _build_scan_inputs(trade_dates)
+        run = get_run(db, run_id)
+        if run is None:
+            raise ValueError(f"扫描任务不存在: {run_id}")
+        if run.status != "running":
+            return run
         run.total = len(bundles)
-        _upsert_scan_stocks(db, [bundle.stock for bundle in bundles])
+        run.quality_count = 0
+        run.watch_count = 0
+        run.weak_count = 0
+        run.success_count = 0
+        run.excluded_count = 0
+        run.failed_count = 0
+        db.commit()
+        db.refresh(run)
+        stock_map = _prepare_stock_map(db, [bundle.stock for bundle in bundles])
+        snapshot_map = _snapshot_map_for_bundles(
+            db,
+            bundles,
+            settings.algorithm_version,
+            stock_map.keys(),
+        )
         db.flush()
-        results: list[ScanResult] = []
-        for bundle in bundles:
+        for index, bundle in enumerate(bundles, start=1):
             scored = _score_bundle(run, bundle)
-            results.append(scored.scan_result)
+            db.add(scored.scan_result)
             if scored.scan_result.status == "scored" and scored.factor_result is not None:
-                stock = db.get(Stock, bundle.stock["code"])
+                stock = stock_map.get(bundle.stock["code"])
                 if stock is not None:
-                    factor.persist_snapshot(db, stock, scored.factor_result)
+                    key = (
+                        stock.code,
+                        scored.factor_result.trade_date,
+                        scored.factor_result.algorithm_version,
+                    )
+                    existing = snapshot_map.get(key)
+                    snapshot = factor.persist_snapshot(
+                        db,
+                        stock,
+                        scored.factor_result,
+                        existing=existing,
+                    )
+                    snapshot_map[key] = snapshot
+            if scored.scan_result.status == "scored":
+                run.success_count += 1
+                if scored.scan_result.grade == "quality":
+                    run.quality_count += 1
+                elif scored.scan_result.grade == "watch":
+                    run.watch_count += 1
+                else:
+                    run.weak_count += 1
+            elif scored.scan_result.status == "excluded":
+                run.excluded_count += 1
+            elif scored.scan_result.status == "failed":
+                run.failed_count += 1
 
-        run.success_count = sum(1 for item in results if item.status == "scored")
-        run.excluded_count = sum(1 for item in results if item.status == "excluded")
-        run.failed_count = sum(1 for item in results if item.status == "failed")
+            if index % PROGRESS_COMMIT_EVERY == 0 or index == run.total:
+                db.commit()
+                db.refresh(run)
+
         run.status = "done"
         run.finished_at = datetime.now(timezone.utc)
-        db.add_all(results)
         db.commit()
         db.refresh(run)
         return run
     except Exception as exc:  # noqa: BLE001
-        logger.exception("market scan failed: run=%s", run.id)
+        db.rollback()
+        logger.exception("market scan failed: run=%s", run_id)
+        run = get_run(db, run_id)
+        if run is None:
+            raise
         run.status = "failed"
         run.error = str(exc)[:2000]
         run.finished_at = datetime.now(timezone.utc)
@@ -137,8 +302,17 @@ def run_daily_scan(db: Session) -> ScanRun:
         return run
 
 
-def _scan_trade_dates() -> list[date]:
-    end = date.today()
+def unfinished_runs(db: Session) -> list[ScanRun]:
+    return (
+        db.query(ScanRun)
+        .filter(ScanRun.status.in_(("queued", "running")))
+        .order_by(ScanRun.started_at.asc(), ScanRun.id.asc())
+        .all()
+    )
+
+
+def _scan_trade_dates(end_date: date | None = None) -> list[date]:
+    end = end_date or date.today()
     start = end - timedelta(days=settings.scan_history_days)
     dates = tushare_client.get_trade_dates(start, end)
     if not dates:
@@ -278,3 +452,63 @@ def _upsert_scan_stocks(db: Session, stocks: list[dict[str, Any]]) -> None:
         stock.listing_date = _parse_list_date(item.get("list_date"))
         stock.is_st = "ST" in stock.name.upper()
         stock.metadata_source = "tushare_stock_basic"
+
+
+def _prepare_stock_map(
+    db: Session,
+    stocks: list[dict[str, Any]],
+) -> dict[str, Stock]:
+    codes = [item["code"] for item in stocks]
+    existing: list[Stock] = []
+    for chunk in _chunked(codes, QUERY_CHUNK_SIZE):
+        existing.extend(db.query(Stock).filter(Stock.code.in_(chunk)).all())
+    stock_map = {stock.code: stock for stock in existing}
+    for item in stocks:
+        stock = stock_map.get(item["code"])
+        if stock is None:
+            stock = Stock(code=item["code"], symbol=item["ts_code"])
+            db.add(stock)
+            stock_map[stock.code] = stock
+        stock.symbol = item["ts_code"]
+        stock.name = item.get("name") or ""
+        stock.market = item.get("market") or ""
+        stock.listing_date = _parse_list_date(item.get("list_date"))
+        stock.is_st = "ST" in stock.name.upper()
+        stock.metadata_source = "tushare_stock_basic"
+    return stock_map
+
+
+def _snapshot_map_for_bundles(
+    db: Session,
+    bundles: list[ScanInputBundle],
+    algorithm_version: str,
+    stock_codes,
+) -> dict[tuple[str, date, str], factor.FactorSnapshot]:
+    trade_dates = {
+        bundle.rows[-1].trade_date
+        for bundle in bundles
+        if bundle.rows
+    }
+    if not trade_dates:
+        return {}
+    rows: list[factor.FactorSnapshot] = []
+    trade_date_list = list(trade_dates)
+    stock_code_list = list(stock_codes)
+    for chunk in _chunked(stock_code_list, QUERY_CHUNK_SIZE):
+        rows.extend(
+            db.query(factor.FactorSnapshot)
+            .filter(
+                factor.FactorSnapshot.trade_date.in_(trade_date_list),
+                factor.FactorSnapshot.algorithm_version == algorithm_version,
+                factor.FactorSnapshot.stock_code.in_(chunk),
+            )
+            .all()
+        )
+    return {
+        (row.stock_code, row.trade_date, row.algorithm_version): row
+        for row in rows
+    }
+
+
+def _chunked(values: list[str], size: int) -> list[list[str]]:
+    return [values[index : index + size] for index in range(0, len(values), size)]

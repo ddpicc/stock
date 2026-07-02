@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
-import type {
-  PriceBar,
-  ScoreHistoryPoint,
-  ScoreResult,
-  Stock,
-} from "../api/types";
+import type { ScoreResult, Stock } from "../api/types";
+import KLineChart, { ScoreTrendKLine } from "../components/KLineChart";
 import ScoreBadge from "../components/ScoreBadge";
 
 // Single-stock scoring page: type a code/name, get the latest persisted score.
@@ -244,7 +240,11 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
               : `${summary.change_pct >= 0 ? "+" : ""}${summary.change_pct.toFixed(2)}%`}
           </span>
         </div>
-        <CandlestickChart bars={bars} />
+        <KLineChart
+          bars={bars}
+          macdPoints={result.macd_points}
+          turningPoints={result.turning_points}
+        />
       </div>
 
       <div className="data-side">
@@ -277,7 +277,7 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
               最新 {latestHistory ? latestHistory.score.toFixed(0) : "--"} 分
             </span>
           </div>
-          <ScoreTrendChart history={history} />
+          <ScoreTrendKLine history={history} />
         </div>
       )}
 
@@ -320,143 +320,6 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
         </div>
       </div>
     </section>
-  );
-}
-
-function CandlestickChart({ bars }: { bars: PriceBar[] }) {
-  const width = 760;
-  const height = 300;
-  const priceHeight = 210;
-  const volumeTop = 230;
-  const volumeHeight = 52;
-  const padX = 18;
-  const prices = bars.flatMap((bar) => [bar.high, bar.low]);
-  const minPrice = Math.min(...prices);
-  const maxPrice = Math.max(...prices);
-  const maxVolume = Math.max(...bars.map((bar) => bar.volume), 1);
-  const span = Math.max(maxPrice - minPrice, 0.0001);
-  const step = (width - padX * 2) / Math.max(bars.length, 1);
-  const candleWidth = Math.max(3, Math.min(8, step * 0.55));
-  const y = (value: number) => 16 + ((maxPrice - value) / span) * (priceHeight - 28);
-  const volumeY = (value: number) =>
-    volumeTop + volumeHeight - (value / maxVolume) * volumeHeight;
-
-  return (
-    <svg className="kline-chart" viewBox={`0 0 ${width} ${height}`} role="img">
-      <title>近 80 日 K 线</title>
-      {[0, 1, 2, 3].map((line) => (
-        <line
-          key={line}
-          x1={padX}
-          x2={width - padX}
-          y1={16 + line * 52}
-          y2={16 + line * 52}
-          className="chart-grid-line"
-        />
-      ))}
-      {bars.map((bar, index) => {
-        const x = padX + index * step + step / 2;
-        const up = bar.close >= bar.open;
-        const top = y(Math.max(bar.open, bar.close));
-        const bottom = y(Math.min(bar.open, bar.close));
-        const bodyHeight = Math.max(1, bottom - top);
-        return (
-          <g key={bar.trade_date}>
-            <line
-              x1={x}
-              x2={x}
-              y1={y(bar.high)}
-              y2={y(bar.low)}
-              className={up ? "candle-up" : "candle-down"}
-            />
-            <rect
-              x={x - candleWidth / 2}
-              y={top}
-              width={candleWidth}
-              height={bodyHeight}
-              rx="1"
-              className={up ? "candle-up-fill" : "candle-down-fill"}
-            />
-            <rect
-              x={x - candleWidth / 2}
-              y={volumeY(bar.volume)}
-              width={candleWidth}
-              height={volumeTop + volumeHeight - volumeY(bar.volume)}
-              className={up ? "volume-up" : "volume-down"}
-            />
-          </g>
-        );
-      })}
-      <text x={padX} y={296} className="chart-axis-label">
-        {bars[0]?.trade_date}
-      </text>
-      <text x={width - padX} y={296} textAnchor="end" className="chart-axis-label">
-        {bars[bars.length - 1]?.trade_date}
-      </text>
-    </svg>
-  );
-}
-
-function ScoreTrendChart({ history }: { history: ScoreHistoryPoint[] }) {
-  const width = 760;
-  const height = 220;
-  const padX = 18;
-  const padY = 18;
-  const minScore = Math.min(...history.map((item) => item.score), 0);
-  const maxScore = Math.max(...history.map((item) => item.score), 100);
-  const span = Math.max(maxScore - minScore, 1);
-  const step = (width - padX * 2) / Math.max(history.length - 1, 1);
-  const y = (value: number) =>
-    padY + ((maxScore - value) / span) * (height - padY * 2 - 18);
-  const path = history
-    .map((item, index) => {
-      const x = padX + index * step;
-      return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y(item.score).toFixed(2)}`;
-    })
-    .join(" ");
-
-  return (
-    <svg className="score-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img">
-      <title>近 30 日评分曲线</title>
-      {[0, 1, 2, 3, 4].map((line) => {
-        const score = minScore + (span / 4) * line;
-        const py = y(score);
-        return (
-          <g key={line}>
-            <line
-              x1={padX}
-              x2={width - padX}
-              y1={py}
-              y2={py}
-              className="chart-grid-line"
-            />
-            <text x={width - padX + 4} y={py + 4} className="chart-axis-label">
-              {score.toFixed(0)}
-            </text>
-          </g>
-        );
-      })}
-      <path d={path} className="score-line" />
-      {history.map((item, index) => {
-        const x = padX + index * step;
-        const cy = y(item.score);
-        return (
-          <g key={item.trade_date}>
-            <circle cx={x} cy={cy} r={3.5} className="score-point" />
-            {index === 0 || index === history.length - 1 ? (
-              <text
-                x={x}
-                y={height - 8}
-                textAnchor={index === 0 ? "start" : "end"}
-                className="chart-axis-label"
-              >
-                {item.trade_date}
-              </text>
-            ) : null}
-          </g>
-        );
-      })}
-    </svg>
   );
 }
 

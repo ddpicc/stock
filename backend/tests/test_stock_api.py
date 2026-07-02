@@ -104,6 +104,8 @@ def test_single_stock_score_endpoint_reads_latest_snapshot(monkeypatch):
     assert len(body["score_history"]) == 2
     assert body["score_history"][-1]["trade_date"] == "2026-06-25"
     assert body["price_bars"]
+    assert len(body["macd_points"]) == len(body["price_bars"])
+    assert "turning_points" in body
     assert body["data_summary"]["latest_close"] == 33.5
 
 

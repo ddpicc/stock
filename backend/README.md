@@ -40,10 +40,36 @@ uvicorn app.main:app --reload
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/stocks/search?q=` | 搜索股票（代码/名称） |
-| GET | `/api/stocks/{code}/score` | 同步历史数据并执行单股评分 |
+| GET | `/api/stocks/{code}/score` | 读取单股最新预计算评分 |
 | POST | `/api/scan/run` | 触发每日市场扫描（需 `X-Scan-Token`） |
-| GET | `/api/scan/latest?limit=20` | 最新扫描 Top 20 |
+| GET | `/api/scan/latest?limit=20` | 读取最新一次已完成扫描的 Top 20 |
 | GET | `/api/scan/runs` | 扫描历史 |
+
+## 运行顺序
+
+后端启动后，首次使用前应先准备评分数据：
+
+1. 触发一次市场扫描，计算并存储最新交易日的全市场评分。
+2. 或运行最近一个月回填脚本，补齐历史 `factor_snapshots`。
+
+触发扫描：
+
+```bash
+curl -X POST http://localhost:8000/api/scan/run \
+  -H "X-Scan-Token: change-me"
+```
+
+回填最近一个月评分：
+
+```bash
+python scripts/backfill_factor_snapshots_last_month.py
+```
+
+说明：
+
+- `/api/scan/run` 会执行全市场扫描，并把结果写入 `scan_runs`、`scan_results` 和 `factor_snapshots`。
+- `/api/scan/latest` 查询时直接读取最近一次已完成扫描的入库结果，不会再次计算。
+- `/api/stocks/{code}/score` 读取 `factor_snapshots` 中该股票最新快照；如果没有快照，会提示先执行扫描或历史回填。
 
 ## 算法状态
 
@@ -56,7 +82,7 @@ uvicorn app.main:app --reload
 
 - `search_stocks(keyword)`：支持 6 位代码、Tushare 代码和中文名称模糊搜索。
 - TickFlow：单股元数据和前复权日K。
-- Tushare：股票列表、市场扫描批量日线/复权因子、近约180个自然日资金流向。
+- Tushare：股票列表、市场扫描批量日线/复权因子、近约180个自然日资金流向，以及单股页面展示用行情数据。
 
 需要在 `backend/.env` 配置 `TICKFLOW_API_KEY`（`tk_` 开头）、`TUSHARE_TOKEN` 和 `SCAN_TOKEN`。
 

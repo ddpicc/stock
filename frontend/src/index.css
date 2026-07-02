@@ -336,6 +336,22 @@ table.data th {
   font-size: 14px;
 }
 
+.scan-toolbar {
+  padding: 20px;
+}
+
+.scan-toolbar-fields {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) auto auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.scan-toolbar-note {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
 .result-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -459,6 +475,14 @@ table.data th {
   margin-bottom: 14px;
 }
 
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .section-head h3,
 .key-data-panel h3 {
   margin: 0 0 6px;
@@ -488,71 +512,30 @@ table.data th {
   color: var(--color-danger);
 }
 
-.kline-chart,
-.score-trend-chart {
+.kline-container {
+  width: 100%;
+  height: 330px;
+}
+
+.kline-stack {
+  display: grid;
+  gap: 8px;
+}
+
+.backend-macd-chart {
+  width: 100%;
+  height: 168px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.backend-macd-chart canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 168px;
 }
 
-.kline-chart {
-  min-height: 260px;
-}
-
-.score-trend-chart {
-  min-height: 180px;
-}
-
-.chart-grid-line {
-  stroke: #e2e8f0;
-  stroke-width: 1;
-}
-
-.candle-up,
-.candle-up-fill {
-  stroke: #16a34a;
-}
-
-.candle-down,
-.candle-down-fill {
-  stroke: #dc2626;
-}
-
-.candle-up-fill {
-  fill: #dcfce7;
-}
-
-.candle-down-fill {
-  fill: #fee2e2;
-}
-
-.volume-up {
-  fill: rgba(22, 163, 74, 0.25);
-}
-
-.volume-down {
-  fill: rgba(220, 38, 38, 0.22);
-}
-
-.chart-axis-label {
-  fill: var(--color-text-secondary);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    "Liberation Mono", monospace;
-}
-
-.score-line {
-  fill: none;
-  stroke: var(--color-primary);
-  stroke-width: 3;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.score-point {
-  fill: #ffffff;
-  stroke: var(--color-primary);
-  stroke-width: 2;
+.kline-container-score {
+  height: 220px;
 }
 
 .score-pill {
