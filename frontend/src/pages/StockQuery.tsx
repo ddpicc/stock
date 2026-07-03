@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
 import type { ScoreResult, Stock } from "../api/types";
@@ -17,18 +17,6 @@ export default function StockQuery() {
 
   const cleanKeyword = keyword.trim();
   const directCode = cleanKeyword.match(/^\d{6}$/)?.[0] ?? "";
-  const dataSourceText = useMemo(() => {
-    if (!result) return "";
-    return [
-      result.data_sources.market ? `行情 ${result.data_sources.market}` : "",
-      result.data_sources.money_flow
-        ? `资金 ${result.data_sources.money_flow}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }, [result]);
-
   useEffect(() => {
     const q = keyword.trim();
     if (!q) {
@@ -196,14 +184,6 @@ export default function StockQuery() {
             <Metric label="趋势 T" value={result.trend_score.toFixed(2)} />
             <Metric label="动量 K" value={result.momentum_score.toFixed(2)} />
             <Metric label="斜率 S" value={result.slope.toFixed(6)} />
-            <Metric label="数据源" value={dataSourceText} compact />
-          </div>
-
-          <div className="panel details-panel">
-            <details>
-              <summary>因子明细</summary>
-              <pre>{JSON.stringify(result.factors, null, 2)}</pre>
-            </details>
           </div>
 
           <MarketDataSection result={result} />
@@ -261,7 +241,6 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
               label="10日主力净流入"
               value={fmtCompact(summary.net_amount_10d)}
             />
-            <DataPoint label="对齐数据" value={`${summary.bars_count} 日`} />
           </div>
         </div>
       </div>

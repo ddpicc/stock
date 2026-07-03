@@ -427,56 +427,229 @@ export function ScoreTrendKLine({
 }: {
   history: { trade_date: string; score: number }[];
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<Chart | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hoverIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!containerRef.current) return;
-    // 用面积图表现评分曲线：close 作为评分值，平滑过渡、视觉接近折线。
-    const chart = init(containerRef.current, {
-      styles: {
-        candle: {
-          type: CandleType.Area,
-          area: {
-            lineColor: "#2563eb",
-            lineSize: 2,
-            smooth: true,
-            backgroundColor: "rgba(37, 99, 235, 0.12)",
-          },
-        },
-      },
-    });
-    chartRef.current = chart;
+    const canvas = canvasRef.current;
+    const parent = canvas?.parentElement;
+    if (!canvas || !parent) return;
+    const points = history.slice(-30);
 
-    return () => {
-      if (containerRef.current) dispose(containerRef.current);
-      chartRef.current = null;
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const width = parent.clientWidth;
+      const height = 220;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawScoreTrendCanvas(ctx, width, height, points, hoverIndexRef.current);
     };
-  }, []);
 
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart || !history.length) return;
-    const klineData = history.slice(-30).map((item) => {
-      const ts = dateToUtcTimestamp(item.trade_date);
-      return {
-        timestamp: ts,
-        open: item.score,
-        high: item.score,
-        low: item.score,
-        close: item.score,
-        volume: 0,
-      };
-    });
-    chart.applyNewData(klineData);
+    const handleMove = (event: MouseEvent) => {
+      if (!points.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const left = 18;
+      const right = 58;
+      const plotWidth = Math.max(1, rect.width - left - right);
+      const relativeX = event.clientX - rect.left - left;
+      const rawIndex = Math.round(
+        (relativeX / plotWidth) * Math.max(points.length - 1, 1),
+      );
+      hoverIndexRef.current = Math.max(0, Math.min(points.length - 1, rawIndex));
+      draw();
+    };
+
+    const handleLeave = () => {
+      hoverIndexRef.current = null;
+      draw();
+    };
+
+    draw();
+    canvas.addEventListener("mousemove", handleMove);
+    canvas.addEventListener("mouseleave", handleLeave);
+    window.addEventListener("resize", draw);
+    return () => {
+      canvas.removeEventListener("mousemove", handleMove);
+      canvas.removeEventListener("mouseleave", handleLeave);
+      window.removeEventListener("resize", draw);
+    };
   }, [history]);
 
   return (
-    <div
-      ref={containerRef}
-      className="kline-container kline-container-score"
-      role="img"
-      aria-label="近 30 日评分曲线"
-    />
+    <div className="score-trend-chart" role="img" aria-label="近 30 日评分曲线">
+      <canvas ref={canvasRef} />
+    </div>
   );
+}
+
+function drawScoreTrendCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  history: { trade_date: string; score: number }[],
+  hoverIndex: number | null,
+) {
+  const left = 18;
+  const right = 58;
+  const top = 18;
+  const bottom = 30;
+  const plotWidth = Math.max(1, width - left - right);
+  const plotHeight = Math.max(1, height - top - bottom);
+  const min = 0;
+  const max = 100;
+  const xAt = (index: number) =>
+    left + (plotWidth * index) / Math.max(history.length - 1, 1);
+  const yAt = (value: number) => top + ((max - value) / Math.max(max - min, 1)) * plotHeight;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1;
+  const guideValues = [100, 75, 50, 25, 0];
+  for (const guideValue of guideValues) {
+    const y = yAt(guideValue);
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(width - right, y);
+    ctx.stroke();
+  }
+
+  drawScoreThreshold(ctx, left, width - right, yAt(80), "80", "#f59e0b");
+  drawScoreThreshold(ctx, left, width - right, yAt(60), "60", "#ef4444");
+
+  if (history.length) {
+    ctx.beginPath();
+    history.forEach((item, index) => {
+      const x = xAt(index);
+      const y = yAt(item.score);
+      if (index === 0) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#2563eb";
+    ctx.stroke();
+
+    const latest = history[history.length - 1];
+    const latestX = xAt(history.length - 1);
+    const latestY = yAt(latest.score);
+    ctx.fillStyle = "#2563eb";
+    ctx.beginPath();
+    ctx.arc(latestX, latestY, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText("100", width - 8, yAt(100));
+  ctx.fillText("0", width - 8, yAt(0));
+
+  drawDateTicks(
+    ctx,
+    history.map((item) => ({ date: item.trade_date })),
+    xAt,
+    height - 14,
+  );
+
+  if (hoverIndex !== null && history[hoverIndex]) {
+    drawScoreHover(
+      ctx,
+      history,
+      hoverIndex,
+      xAt,
+      yAt,
+      left,
+      width - right,
+      top,
+      height - bottom,
+    );
+  }
+}
+
+function drawScoreThreshold(
+  ctx: CanvasRenderingContext2D,
+  left: number,
+  right: number,
+  y: number,
+  label: string,
+  color: string,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(left, y);
+  ctx.lineTo(right, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.font = "12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(label, right - 6, y - 4);
+  ctx.restore();
+}
+
+function drawScoreHover(
+  ctx: CanvasRenderingContext2D,
+  history: { trade_date: string; score: number }[],
+  index: number,
+  xAt: (index: number) => number,
+  yAt: (value: number) => number,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+) {
+  const point = history[index];
+  const x = xAt(index);
+  const y = yAt(point.score);
+  ctx.save();
+  ctx.strokeStyle = "#94a3b8";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.lineTo(x, bottom);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = "#2563eb";
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const lines = [point.trade_date, `评分 ${point.score.toFixed(0)} 分`];
+  const boxWidth = 116;
+  const boxHeight = 42;
+  const boxX = Math.min(Math.max(x + 10, left), right - boxWidth);
+  const boxY = Math.max(top + 6, y - boxHeight - 10);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1;
+  roundRect(ctx, boxX, boxY, boxWidth, boxHeight, 6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#334155";
+  ctx.font = "12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  lines.forEach((line, lineIndex) => {
+    ctx.fillText(line, boxX + 8, boxY + 7 + lineIndex * 15);
+  });
+  ctx.restore();
 }
