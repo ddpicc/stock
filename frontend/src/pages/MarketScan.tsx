@@ -175,6 +175,10 @@ export default function MarketScan() {
   const processedCount = activeRun
     ? activeRun.success_count + activeRun.excluded_count + activeRun.failed_count
     : null;
+  const isCollectingData =
+    activeRun?.status === "running" &&
+    processedCount !== null &&
+    processedCount === 0;
 
   return (
     <main className="container stock-workspace">
@@ -244,6 +248,11 @@ export default function MarketScan() {
             <div className="helper-text">
               任务 #{activeRun.id} 正在执行，离开页面后返回仍会继续查询。
             </div>
+            {isCollectingData && (
+              <div className="helper-text">
+                当前阶段：正在收集全市场行情与资金流数据，完成后才会开始逐只评分。
+              </div>
+            )}
             <div className="helper-text">
               已处理 {processedCount}/{activeRun.total || "--"}，
               成功 {activeRun.success_count}，

@@ -1,11 +1,15 @@
 import axios from "axios";
 import type {
+  MacdPoint,
+  PriceBar,
   ScanLatest,
   ScanRun,
   ScanTradeDates,
   ScanTrigger,
   ScoreResult,
+  ScoreHistoryPoint,
   Stock,
+  TurningPoint,
 } from "./types";
 
 function resolveApiBaseUrl(): string {
@@ -32,17 +36,31 @@ function errMsg(err: unknown): string {
   return "未知错误";
 }
 
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function normalizeScoreResult(payload: ScoreResult): ScoreResult {
+  return {
+    ...payload,
+    score_history: asArray<ScoreHistoryPoint>(payload.score_history),
+    price_bars: asArray<PriceBar>(payload.price_bars),
+    macd_points: asArray<MacdPoint>(payload.macd_points),
+    turning_points: asArray<TurningPoint>(payload.turning_points),
+  };
+}
+
 export const api = {
   searchStocks(q: string): Promise<Stock[]> {
     return http
       .get<Stock[]>("/stocks/search", { params: { q } })
-      .then((r) => r.data);
+      .then((r) => asArray<Stock>(r.data));
   },
 
   getScore(code: string): Promise<ScoreResult> {
     return http
       .get<ScoreResult>(`/stocks/${encodeURIComponent(code)}/score`)
-      .then((r) => r.data);
+      .then((r) => normalizeScoreResult(r.data));
   },
 
   getLatestScan(limit = 20, tradeDate?: string): Promise<ScanLatest> {
@@ -56,7 +74,10 @@ export const api = {
   getScanTradeDates(limit = 120): Promise<ScanTradeDates> {
     return http
       .get<ScanTradeDates>("/scan/trade-dates", { params: { limit } })
-      .then((r) => r.data);
+      .then((r) => ({
+        ...r.data,
+        trade_dates: asArray<string>(r.data.trade_dates),
+      }));
   },
 
   runManualScan(tradeDate?: string): Promise<ScanTrigger> {
@@ -70,7 +91,7 @@ export const api = {
   listScanRuns(limit = 10): Promise<ScanRun[]> {
     return http
       .get<ScanRun[]>("/scan/runs", { params: { limit } })
-      .then((r) => r.data);
+      .then((r) => asArray<ScanRun>(r.data));
   },
 
   getScanRun(runId: number): Promise<ScanRun> {
