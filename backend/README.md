@@ -34,6 +34,9 @@ uvicorn app.main:app --reload
 
 打开 <http://localhost:8000/docs> 查看 Swagger 文档。
 
+生产部署时不要写死 `8000`。容器环境应监听平台注入的 `PORT`；本仓库的
+Dockerfile 默认以 `PORT` 启动，并回退到 `8080`。
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
