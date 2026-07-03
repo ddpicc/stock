@@ -22,12 +22,19 @@ src/
 
 ```bash
 npm install
+cp .env.example .env
 npm run dev
 ```
 
 打开 <http://localhost:5173>。
 
-Vite 开发服务器已配置 `/api` 代理到后端 `http://localhost:8000`，无需额外配置跨域。
+默认 `VITE_API_BASE_URL=/api`，Vite 开发服务器会把 `/api` 代理到后端 `http://localhost:8000`。
+
+部署到前后端分离环境时，把 `VITE_API_BASE_URL` 配成后端完整地址，例如：
+
+```bash
+VITE_API_BASE_URL=https://your-backend.zeabur.app/api
+```
 
 ## 构建
 

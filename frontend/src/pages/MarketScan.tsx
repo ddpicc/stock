@@ -36,10 +36,11 @@ export default function MarketScan() {
     return api
       .getScanTradeDates(120)
       .then((payload) => {
-        setTradeDates(payload.trade_dates);
+        const dates = Array.isArray(payload.trade_dates) ? payload.trade_dates : [];
+        setTradeDates(dates);
         setSelectedDate((current) => {
-          if (current && payload.trade_dates.includes(current)) return current;
-          return payload.trade_dates[0] || current;
+          if (current && dates.includes(current)) return current;
+          return dates[0] || current;
         });
       })
       .catch((e) => setError(errMsg(e)))

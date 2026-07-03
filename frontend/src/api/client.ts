@@ -8,8 +8,14 @@ import type {
   Stock,
 } from "./types";
 
+function resolveApiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_BASE_URL || "").trim();
+  if (!raw) return "/api";
+  return raw.endsWith("/") ? raw.slice(0, -1) : raw;
+}
+
 const http = axios.create({
-  baseURL: "/api",
+  baseURL: resolveApiBaseUrl(),
   timeout: 30_000,
 });
 
