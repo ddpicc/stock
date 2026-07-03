@@ -18,6 +18,19 @@ def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default)
 
 
+def _normalize_database_url(url: str) -> str:
+    """Force PostgreSQL URLs onto the psycopg v3 SQLAlchemy dialect."""
+    if not url:
+        return url
+    if url.startswith("postgresql+"):
+        return url
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 @dataclass
 class Settings:
     """Runtime settings, populated from the environment."""
@@ -25,9 +38,11 @@ class Settings:
     # PostgreSQL connection string.
     # Example: postgresql+psycopg://stock:stock@localhost:5432/stock
     database_url: str = field(
-        default_factory=lambda: _env(
-            "DATABASE_URL",
-            "postgresql+psycopg://stock:stock@localhost:5432/stock",
+        default_factory=lambda: _normalize_database_url(
+            _env(
+                "DATABASE_URL",
+                "postgresql+psycopg://stock:stock@localhost:5432/stock",
+            )
         )
     )
 
