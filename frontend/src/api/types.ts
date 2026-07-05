@@ -81,11 +81,13 @@ export interface ScoreDataSummary {
   low_60d: number;
 }
 
+export type ScanRunStatus = "queued" | "running" | "done" | "failed";
+
 export interface ScanRun {
   id: number;
   trade_date: string;
   algorithm_version: string;
-  status: string;
+  status: ScanRunStatus;
   total: number;
   success_count: number;
   excluded_count: number;
@@ -118,7 +120,7 @@ export interface ScanLatest {
 
 export interface ScanTrigger {
   run_id: number;
-  status: string;
+  status: ScanRunStatus;
   trade_date: string;
   algorithm_version: string;
   message: string;

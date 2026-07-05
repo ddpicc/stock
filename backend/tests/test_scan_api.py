@@ -127,6 +127,53 @@ def test_get_scan_run_returns_status():
     assert body["status"] == "running"
 
 
+def test_list_scan_runs_includes_unfinished_runs_first():
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        queued_run = ScanRun(
+            id=9,
+            trade_date=date(2026, 6, 25),
+            algorithm_version="100002-v1",
+            status="queued",
+            total=0,
+            success_count=0,
+            excluded_count=0,
+            failed_count=0,
+            started_at=datetime(2026, 6, 25, 9, 5, tzinfo=timezone.utc),
+        )
+        done_run = ScanRun(
+            id=8,
+            trade_date=date(2026, 6, 24),
+            algorithm_version="100002-v1",
+            status="done",
+            total=100,
+            success_count=80,
+            excluded_count=15,
+            failed_count=5,
+            started_at=datetime(2026, 6, 24, 15, 0, tzinfo=timezone.utc),
+            finished_at=datetime(2026, 6, 24, 15, 20, tzinfo=timezone.utc),
+        )
+        db.add_all([done_run, queued_run])
+        db.commit()
+
+    app.dependency_overrides[get_db] = _override_db(engine)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/scan/runs", params={"limit": 10})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["id"] for item in body] == [9, 8]
+    assert body[0]["status"] == "queued"
+
+
 def test_cancel_running_scan_marks_failed():
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",

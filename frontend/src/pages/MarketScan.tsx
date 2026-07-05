@@ -1,10 +1,31 @@
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../api/client";
-import type { ScanLatest, ScanRun } from "../api/types";
+import type { ScanLatest, ScanRun, ScanRunStatus } from "../api/types";
 import ScoreBadge from "../components/ScoreBadge";
 
 const ACTIVE_RUN_STORAGE_KEY = "stock.scan.activeRun";
 const POLL_MS = 5000;
+
+function isActiveScanStatus(status: ScanRunStatus): boolean {
+  return status === "queued" || status === "running";
+}
+
+function activeRunMessage(run: ScanRun): string {
+  return run.status === "queued"
+    ? `扫描排队中：${run.trade_date}`
+    : `扫描进行中：${run.trade_date}`;
+}
+
+function readSavedRunId(): number | null {
+  const saved = window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
+  if (!saved) return null;
+  const runId = Number(saved);
+  if (!Number.isFinite(runId) || runId <= 0) {
+    window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
+    return null;
+  }
+  return runId;
+}
 
 export default function MarketScan() {
   const [data, setData] = useState<ScanLatest | null>(null);
@@ -17,6 +38,30 @@ export default function MarketScan() {
   const [tradeDates, setTradeDates] = useState<string[]>([]);
   const [activeRunId, setActiveRunId] = useState<number | null>(null);
   const [activeRun, setActiveRun] = useState<ScanRun | null>(null);
+
+  function rememberActiveRun(runId: number) {
+    window.localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, String(runId));
+  }
+
+  function clearRememberedRun() {
+    window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
+  }
+
+  function trackActiveRun(run: ScanRun) {
+    rememberActiveRun(run.id);
+    setActiveRunId(run.id);
+    setActiveRun(run);
+    setSelectedDate(run.trade_date);
+    setRunning(true);
+    setError("");
+    setMessage(activeRunMessage(run));
+  }
+
+  function clearActiveRunTracking() {
+    clearRememberedRun();
+    setActiveRunId(null);
+    setRunning(false);
+  }
 
   function load(tradeDate?: string) {
     setLoading(true);
@@ -47,24 +92,41 @@ export default function MarketScan() {
       .finally(() => setTradeDatesLoading(false));
   }
 
-  useEffect(() => {
-    void Promise.all([loadTradeDates(), load()]);
-  }, []);
+  async function restoreActiveRun() {
+    const savedRunId = readSavedRunId();
+    if (savedRunId) {
+      try {
+        const run = await api.getScanRun(savedRunId);
+        setActiveRun(run);
+        setSelectedDate(run.trade_date);
+        if (isActiveScanStatus(run.status)) {
+          trackActiveRun(run);
+          return;
+        }
+        clearRememberedRun();
+      } catch {
+        clearRememberedRun();
+      }
+    }
+
+    try {
+      const runs = await api.listScanRuns(20);
+      const run = runs.find((item) => isActiveScanStatus(item.status));
+      if (!run) return;
+      trackActiveRun(run);
+    } catch {
+      // Ignore recovery errors here; regular page loads still work.
+    }
+  }
 
   useEffect(() => {
-    const saved = window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
-    if (!saved) return;
-    const runId = Number(saved);
-    if (!Number.isFinite(runId) || runId <= 0) {
-      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
-      return;
-    }
-    setActiveRunId(runId);
+    void Promise.all([loadTradeDates(), load(), restoreActiveRun()]);
   }, []);
 
   useEffect(() => {
     if (!activeRunId) return;
     let cancelled = false;
+    let timeoutId: number | null = null;
 
     const poll = () => {
       api
@@ -73,34 +135,37 @@ export default function MarketScan() {
           if (cancelled) return;
           setActiveRun(run);
           setSelectedDate(run.trade_date);
-          if (run.status === "running") {
+          if (isActiveScanStatus(run.status)) {
+            rememberActiveRun(run.id);
             setRunning(true);
-            setMessage(`扫描进行中：${run.trade_date}`);
-            window.setTimeout(poll, POLL_MS);
+            setError("");
+            setMessage(activeRunMessage(run));
+            timeoutId = window.setTimeout(poll, POLL_MS);
             return;
           }
-          setRunning(false);
-          window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
-          setActiveRunId(null);
+          clearActiveRunTracking();
           if (run.status === "done") {
-            setMessage(
-              `扫描完成：共 ${run.total} 只，成功 ${run.success_count} 只`,
-            );
+            setMessage(`扫描完成：共 ${run.total} 只，成功 ${run.success_count} 只`);
             void load(run.trade_date);
             return;
           }
+          setMessage("");
           setError(run.error || "扫描失败");
         })
         .catch((e) => {
           if (cancelled) return;
-          setRunning(false);
-          setError(errMsg(e));
+          setRunning(true);
+          setError(`获取任务状态失败，正在自动重试：${errMsg(e)}`);
+          timeoutId = window.setTimeout(poll, POLL_MS);
         });
     };
 
     poll();
     return () => {
       cancelled = true;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
     };
   }, [activeRunId]);
 
@@ -126,28 +191,39 @@ export default function MarketScan() {
     setRunning(true);
     setError("");
     setMessage("");
-    let startedAsync = false;
     api
       .runManualScan(selectedDate)
       .then((result) => {
-        setActiveRunId(result.run_id);
-        setMessage(`扫描已启动：${result.trade_date}`);
-        window.localStorage.setItem(
-          ACTIVE_RUN_STORAGE_KEY,
-          String(result.run_id),
-        );
-        startedAsync = result.status === "running";
-        if (result.status !== "running") {
-          return load(result.trade_date);
+        if (isActiveScanStatus(result.status)) {
+          trackActiveRun({
+            id: result.run_id,
+            trade_date: result.trade_date,
+            algorithm_version: result.algorithm_version,
+            status: result.status,
+            total: activeRun?.id === result.run_id ? activeRun.total : 0,
+            success_count: activeRun?.id === result.run_id ? activeRun.success_count : 0,
+            excluded_count: activeRun?.id === result.run_id ? activeRun.excluded_count : 0,
+            failed_count: activeRun?.id === result.run_id ? activeRun.failed_count : 0,
+            started_at:
+              activeRun?.id === result.run_id
+                ? activeRun.started_at
+                : new Date().toISOString(),
+            finished_at: null,
+            error: null,
+          });
+          return;
         }
+        clearActiveRunTracking();
+        if (result.status === "done") {
+          setMessage(result.message);
+          void load(result.trade_date);
+          return;
+        }
+        setError(result.message || "扫描失败");
       })
       .catch((e) => {
+        setRunning(false);
         setError(errMsg(e));
-      })
-      .finally(() => {
-        if (!startedAsync) {
-          setRunning(false);
-        }
       });
   }
 
@@ -159,10 +235,8 @@ export default function MarketScan() {
       .cancelScanRun(activeRunId, "页面手动取消任务")
       .then((run) => {
         setActiveRun(run);
-        setRunning(false);
+        clearActiveRunTracking();
         setMessage(`任务已取消：${run.trade_date}`);
-        window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
-        setActiveRunId(null);
       })
       .catch((e) => {
         setError(errMsg(e));
@@ -170,8 +244,9 @@ export default function MarketScan() {
   }
 
   const run = data?.run ?? null;
+  const isActiveRun = activeRun ? isActiveScanStatus(activeRun.status) : false;
   const showingDate = activeRun?.trade_date ?? run?.trade_date ?? selectedDate;
-  const visibleRun = activeRun?.status === "running" ? activeRun : run;
+  const visibleRun = isActiveRun ? activeRun : run;
   const processedCount = activeRun
     ? activeRun.success_count + activeRun.excluded_count + activeRun.failed_count
     : null;
@@ -229,7 +304,7 @@ export default function MarketScan() {
           >
             {running ? "扫描中" : "执行该日扫描"}
           </button>
-          {activeRun && activeRun.status === "running" && (
+          {activeRun && isActiveScanStatus(activeRun.status) && (
             <button
               className="btn btn-secondary"
               type="button"
@@ -243,22 +318,29 @@ export default function MarketScan() {
           仅支持选择交易日。查看非交易日时会自动回退到最近一个已完成扫描日。
         </p>
         {message && <div className="helper-text">{message}</div>}
-        {activeRun && activeRun.status === "running" && (
+        {activeRun && isActiveScanStatus(activeRun.status) && (
           <>
             <div className="helper-text">
-              任务 #{activeRun.id} 正在执行，离开页面后返回仍会继续查询。
+              任务 #{activeRun.id} {activeRun.status === "queued" ? "已排队" : "正在执行"}
+              ，离开页面后返回仍会继续查询。
             </div>
-            {isCollectingData && (
-              <div className="helper-text">
-                当前阶段：正在收集全市场行情与资金流数据，完成后才会开始逐只评分。
-              </div>
+            {activeRun.status === "queued" ? (
+              <div className="helper-text">当前阶段：任务已入队，等待后台开始执行。</div>
+            ) : (
+              <>
+                {isCollectingData && (
+                  <div className="helper-text">
+                    当前阶段：正在收集全市场行情与资金流数据，完成后才会开始逐只评分。
+                  </div>
+                )}
+                <div className="helper-text">
+                  已处理 {processedCount}/{activeRun.total || "--"}，
+                  成功 {activeRun.success_count}，
+                  排除 {activeRun.excluded_count}，
+                  失败 {activeRun.failed_count}
+                </div>
+              </>
             )}
-            <div className="helper-text">
-              已处理 {processedCount}/{activeRun.total || "--"}，
-              成功 {activeRun.success_count}，
-              排除 {activeRun.excluded_count}，
-              失败 {activeRun.failed_count}
-            </div>
           </>
         )}
       </section>
@@ -297,16 +379,16 @@ export default function MarketScan() {
           <div>
             <h2>扫描结果</h2>
             <p className="muted">
-              {activeRun && activeRun.status === "running"
-                ? `任务运行中 · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`
+              {activeRun && isActiveScanStatus(activeRun.status)
+                ? `${activeRun.status === "queued" ? "任务排队中" : "任务运行中"} · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`
                 : run
-                ? `交易日 ${run.trade_date} · 完成时间 ${fmt(run.finished_at)} · ${run.algorithm_version}`
-                : `交易日 ${showingDate} 暂无完成的市场扫描`}
+                  ? `交易日 ${run.trade_date} · 完成时间 ${fmt(run.finished_at)} · ${run.algorithm_version}`
+                  : `交易日 ${showingDate} 暂无完成的市场扫描`}
             </p>
           </div>
         </div>
 
-      {loading ? (
+        {loading ? (
           <div className="empty-state">正在加载扫描结果</div>
         ) : !data?.results.length ? (
           <div className="empty-state">
