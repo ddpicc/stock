@@ -34,6 +34,8 @@ export interface ScoreResult {
   price_bars: PriceBar[];
   macd_points: MacdPoint[];
   turning_points: TurningPoint[];
+  open_position_signals: OpenPositionSignalPoint[];
+  open_position_signal: OpenPositionSignalSummary | null;
   data_summary: ScoreDataSummary | null;
   data_complete: boolean;
   exclusion_reason: string | null;
@@ -67,6 +69,25 @@ export interface TurningPoint {
   dif: number;
   dea: number;
   threshold: number;
+}
+
+export interface OpenPositionSignalPoint {
+  trade_date: string;
+  active: boolean;
+  triggered: boolean;
+  dif: number;
+  dea: number;
+  bar: number;
+  a_dif: number;
+  a_dea: number;
+}
+
+export interface OpenPositionSignalSummary {
+  trade_date: string;
+  active: boolean;
+  triggered_today: boolean;
+  recent_window_days: number;
+  recent_trigger_date: string | null;
 }
 
 export interface ScoreDataSummary {

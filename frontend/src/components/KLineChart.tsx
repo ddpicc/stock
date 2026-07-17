@@ -7,7 +7,12 @@ import {
   type DeepPartial,
   type Styles,
 } from "klinecharts";
-import type { MacdPoint, PriceBar, TurningPoint } from "../api/types";
+import type {
+  MacdPoint,
+  OpenPositionSignalPoint,
+  PriceBar,
+  TurningPoint,
+} from "../api/types";
 
 // 把 "YYYY-MM-DD" 这种日线日期转成 UTC 时间戳，避免本地时区把日期往前推一天。
 function dateToUtcTimestamp(dateStr: string): number {
@@ -42,10 +47,12 @@ export default function KLineChart({
   bars,
   macdPoints = [],
   turningPoints = [],
+  openPositionSignals = [],
 }: {
   bars: PriceBar[];
   macdPoints?: MacdPoint[];
   turningPoints?: TurningPoint[];
+  openPositionSignals?: OpenPositionSignalPoint[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -88,6 +95,7 @@ export default function KLineChart({
         bars={bars}
         macdPoints={macdPoints}
         turningPoints={turningPoints}
+        openPositionSignals={openPositionSignals}
       />
     </div>
   );
@@ -97,10 +105,12 @@ function BackendMacdChart({
   bars,
   macdPoints,
   turningPoints,
+  openPositionSignals,
 }: {
   bars: PriceBar[];
   macdPoints: MacdPoint[];
   turningPoints: TurningPoint[];
+  openPositionSignals: OpenPositionSignalPoint[];
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hoverIndexRef = useRef<number | null>(null);
@@ -127,6 +137,7 @@ function BackendMacdChart({
         bars,
         macdPoints,
         turningPoints,
+        openPositionSignals,
         hoverIndexRef.current,
       );
     };
@@ -155,7 +166,7 @@ function BackendMacdChart({
       canvas.removeEventListener("mouseleave", handleLeave);
       window.removeEventListener("resize", draw);
     };
-  }, [bars, macdPoints, turningPoints]);
+  }, [bars, macdPoints, turningPoints, openPositionSignals]);
 
   return (
     <div className="backend-macd-chart">
@@ -171,6 +182,7 @@ function drawBackendMacdCanvas(
   bars: PriceBar[],
   macdPoints: MacdPoint[],
   turningPoints: TurningPoint[],
+  openPositionSignals: OpenPositionSignalPoint[],
   hoverIndex: number | null,
 ) {
   const left = 18;
@@ -180,13 +192,19 @@ function drawBackendMacdCanvas(
   const plotWidth = Math.max(1, width - left - right);
   const plotHeight = Math.max(1, height - top - bottom);
   const macdByDate = new Map(macdPoints.map((point) => [point.trade_date, point]));
+  const signalByDate = new Map(
+    openPositionSignals.map((point) => [point.trade_date, point]),
+  );
   const points = bars.map((bar) => {
     const macd = macdByDate.get(bar.trade_date);
+    const signal = signalByDate.get(bar.trade_date);
     return {
       date: bar.trade_date,
       dif: macd?.dif,
       dea: macd?.dea,
       macd: macd ? 2 * (macd.dif - macd.dea) : undefined,
+      signalActive: signal?.active ?? false,
+      signalTriggered: signal?.triggered ?? false,
     };
   });
   const values = points.flatMap((point) =>
@@ -263,6 +281,21 @@ function drawBackendMacdCanvas(
     ctx.textBaseline = "middle";
     ctx.fillText(turning.direction === "up" ? "↑" : "↓", x, y);
   }
+
+  points.forEach((point, index) => {
+    if (!point.signalTriggered || point.dif === undefined) return;
+    const x = xAt(index);
+    const y = yAt(point.dif) - 20;
+    ctx.fillStyle = "#2563eb";
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("B", x, y);
+  });
 
   ctx.fillStyle = "#64748b";
   ctx.font = "12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif";

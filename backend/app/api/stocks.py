@@ -12,6 +12,7 @@ from app import schemas
 from app.algorithm import AlgorithmNotConfirmedError
 from app.algorithm.turning_points import detect_daily_turning_points
 from app.deps import get_db
+from app.models import Stock
 from app.services import factor, market_data, tickflow_client, tushare_client
 from app.services.errors import (
     DataIncompleteError,
@@ -62,7 +63,9 @@ def score_stock(
         from app.algorithm import ensure_algorithm_ready
 
         ensure_algorithm_ready()
-        stock = market_data.sync_stock_from_tushare(db, code)
+        stock = db.get(Stock, code)
+        if stock is None:
+            stock = market_data.sync_stock_from_tushare(db, code)
         latest_snapshot = factor.get_latest_snapshot(db, stock.code)
         if latest_snapshot is None:
             raise HTTPException(
@@ -74,12 +77,15 @@ def score_stock(
             stock.code,
             limit=SCORE_HISTORY_LIMIT,
         )
-        chart_end_date = datetime.now(LOCAL_TIMEZONE).date()
-        calculation_rows = market_data.recent_tushare_price_bars(
-            stock,
-            chart_end_date,
-            bars=TURNING_POINT_CALC_BAR_LIMIT,
-        )
+        cached_rows = market_data.aligned_daily_inputs(db, stock)
+        calculation_rows = cached_rows
+        if not calculation_rows:
+            chart_end_date = datetime.now(LOCAL_TIMEZONE).date()
+            calculation_rows = market_data.recent_tushare_price_bars(
+                stock,
+                chart_end_date,
+                bars=TURNING_POINT_CALC_BAR_LIMIT,
+            )
         display_rows = calculation_rows[-DISPLAY_BAR_LIMIT:]
         display_dates = {row.trade_date for row in display_rows}
         turning_result = detect_daily_turning_points(calculation_rows)
@@ -171,8 +177,34 @@ def score_stock(
             for item in turning_result.turning_points
             if item.trade_date in display_dates
         ],
+        open_position_signals=[
+            schemas.OpenPositionSignalPointOut(
+                trade_date=item.trade_date,
+                active=item.active,
+                triggered=item.triggered,
+                dif=item.dif,
+                dea=item.dea,
+                bar=item.bar,
+                a_dif=item.a_dif,
+                a_dea=item.a_dea,
+            )
+            for item in turning_result.open_position_signals
+            if item.trade_date in display_dates
+        ],
+        open_position_signal=(
+            schemas.OpenPositionSignalSummaryOut(
+                trade_date=turning_result.open_position_summary.trade_date,
+                active=turning_result.open_position_summary.active,
+                triggered_today=turning_result.open_position_summary.triggered_today,
+                recent_window_days=turning_result.open_position_summary.recent_window_days,
+                recent_trigger_date=turning_result.open_position_summary.recent_trigger_date,
+            )
+            if turning_result.open_position_summary is not None
+            else None
+        ),
         data_summary=_summary(display_rows),
-        data_complete=len(history) >= min(SCORE_HISTORY_LIMIT, len(display_rows)),
+        data_complete=bool(display_rows)
+        and len(history) >= min(SCORE_HISTORY_LIMIT, len(display_rows)),
         exclusion_reason=None,
     )
 

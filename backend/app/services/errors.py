@@ -2,12 +2,12 @@
 
 
 class DataSourceError(RuntimeError):
-    """External data source failed or returned unusable data."""
+    """外部数据源失败或返回了不可用数据。"""
 
 
 class DataSourceConfigurationError(DataSourceError):
-    """A required API credential or permission is missing."""
+    """缺少必要的 API 凭证或权限。"""
 
 
 class DataIncompleteError(RuntimeError):
-    """Required aligned market/fund-flow history is unavailable."""
+    """缺少必要的行情或资金流对齐数据。"""

@@ -29,6 +29,23 @@ def _rows(count: int = 80) -> tuple[DailyInput, ...]:
     )
 
 
+def _rows_ending_at(end: date, count: int = 80) -> tuple[DailyInput, ...]:
+    start = end - timedelta(days=count - 1)
+    return tuple(
+        DailyInput(
+            trade_date=start + timedelta(days=index),
+            open=10 + index,
+            high=11 + index,
+            low=9 + index,
+            close=10.5 + index,
+            volume=1000 + index,
+            amount=10000 + index,
+            net_amount=100,
+        )
+        for index in range(count)
+    )
+
+
 def test_shared_aligned_rows_apply_forward_adjustment():
     trade_dates = [date(2026, 1, 1), date(2026, 1, 2)]
     daily = {
@@ -93,7 +110,7 @@ def test_run_scan_uses_specified_trade_date(monkeypatch):
             "market": "主板",
             "list_date": "19991110",
         },
-        rows=_rows(80),
+        rows=_rows_ending_at(trade_date, 80),
     )
     monkeypatch.setattr(
         scanner,
@@ -263,6 +280,30 @@ def test_score_bundle_records_st_name_as_excluded():
     assert scored.factor_result is None
 
 
+def test_score_bundle_excludes_when_target_trade_date_is_not_aligned():
+    run = ScanRun(
+        id=1,
+        trade_date=date(2026, 6, 25),
+        algorithm_version="100002-v1",
+    )
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows_ending_at(date(2026, 6, 24), 80),
+    )
+
+    scored = scanner._score_bundle(run, bundle)
+
+    assert scored.scan_result.status == "excluded"
+    assert "最新可评分日期为 2026-06-24" in (scored.scan_result.exclusion_reason or "")
+    assert scored.factor_result is None
+
+
 def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -275,7 +316,7 @@ def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
             "market": "主板",
             "list_date": "19991110",
         },
-        rows=_rows(80),
+        rows=_rows_ending_at(trade_date, 80),
     )
     monkeypatch.setattr(scanner, "_scan_trade_dates", lambda: [trade_date])
     monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
@@ -305,7 +346,7 @@ def test_execute_scan_releases_transaction_before_bulk_fetch(monkeypatch):
             "market": "主板",
             "list_date": "19991110",
         },
-        rows=_rows(80),
+        rows=_rows_ending_at(trade_date, 80),
     )
     observed = {}
 
@@ -337,7 +378,7 @@ def test_execute_scan_marks_run_failed_when_progress_commit_drops_connection(
             "market": "主板",
             "list_date": "19991110",
         },
-        rows=_rows(80),
+        rows=_rows_ending_at(trade_date, 80),
     )
     monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
     monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])

@@ -134,7 +134,7 @@ def get_money_flow_history(
             end_date=end_date.strftime("%Y%m%d"),
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 资金流查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 资金流拉取超时或失败，请重试") from exc
 
     if frame is None or not hasattr(frame, "to_dict"):
         raise DataSourceError("Tushare 资金流返回为空或格式异常")
@@ -178,7 +178,7 @@ def get_stock_basic() -> list[dict[str, Any]]:
             fields="ts_code,symbol,name,area,industry,market,list_date",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 股票列表查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 股票基础信息拉取超时或失败，请重试") from exc
 
     if frame is None or not hasattr(frame, "to_dict"):
         raise DataSourceError("Tushare 股票列表返回为空或格式异常")
@@ -262,7 +262,7 @@ def get_trade_dates(start: date, end: date) -> list[date]:
             fields="cal_date,is_open",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 交易日历查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 交易日历拉取超时或失败，请重试") from exc
     if frame is None or "cal_date" not in frame.columns:
         raise DataSourceError("Tushare 交易日历缺少 cal_date 字段")
     dates = [
@@ -281,7 +281,7 @@ def get_daily_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
             fields="ts_code,trade_date,open,high,low,close,vol,amount",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 日线查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 日线拉取超时或失败，请重试") from exc
     required = {"ts_code", "trade_date", "open", "high", "low", "close"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 日线缺少必要字段")
@@ -298,7 +298,7 @@ def get_daily_history(ts_code: str, start_date: date, end_date: date) -> list[di
             fields="ts_code,trade_date,open,high,low,close,vol,amount",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 单股日线查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 单股日线拉取超时或失败，请重试") from exc
     required = {"ts_code", "trade_date", "open", "high", "low", "close"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 单股日线缺少必要字段")
@@ -315,7 +315,7 @@ def get_adj_factor_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
             fields="ts_code,trade_date,adj_factor",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 复权因子查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 复权因子拉取超时或失败，请重试") from exc
     required = {"ts_code", "trade_date", "adj_factor"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 复权因子缺少必要字段")
@@ -332,7 +332,7 @@ def get_adj_factor_history(ts_code: str, start_date: date, end_date: date) -> li
             fields="ts_code,trade_date,adj_factor",
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 单股复权因子查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 单股复权因子拉取超时或失败，请重试") from exc
     required = {"ts_code", "trade_date", "adj_factor"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 单股复权因子缺少必要字段")
@@ -352,7 +352,7 @@ def get_money_flow_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
             ),
         )
     except Exception as exc:  # noqa: BLE001
-        raise DataSourceError(f"Tushare 资金流查询失败: {exc}") from exc
+        raise DataSourceError("Tushare 资金流查询超时或失败，请重试") from exc
     required = {"ts_code", "trade_date"}
     if frame is None or not required.issubset(frame.columns):
         raise DataSourceError("Tushare 资金流缺少必要字段")

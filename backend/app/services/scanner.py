@@ -388,6 +388,12 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
             raise DataIncompleteError(
                 f"行情与资金流对齐后仅 {len(bundle.rows)} 个交易日，至少需要79日"
             )
+        latest_trade_date = bundle.rows[-1].trade_date
+        if latest_trade_date != run.trade_date:
+            raise DataIncompleteError(
+                "目标交易日的行情或资金流尚未完全对齐，"
+                f"最新可评分日期为 {latest_trade_date.isoformat()}"
+            )
         result = factor.compute_from_input(
             ScoringInput(
                 code=code,

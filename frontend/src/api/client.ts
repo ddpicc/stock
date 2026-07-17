@@ -1,6 +1,7 @@
 import axios from "axios";
 import type {
   MacdPoint,
+  OpenPositionSignalPoint,
   PriceBar,
   ScanLatest,
   ScanRun,
@@ -47,6 +48,7 @@ function normalizeScoreResult(payload: ScoreResult): ScoreResult {
     price_bars: asArray<PriceBar>(payload.price_bars),
     macd_points: asArray<MacdPoint>(payload.macd_points),
     turning_points: asArray<TurningPoint>(payload.turning_points),
+    open_position_signals: asArray<OpenPositionSignalPoint>(payload.open_position_signals),
   };
 }
 

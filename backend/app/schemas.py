@@ -50,6 +50,25 @@ class TurningPointOut(BaseModel):
     threshold: float
 
 
+class OpenPositionSignalPointOut(BaseModel):
+    trade_date: date
+    active: bool
+    triggered: bool
+    dif: float
+    dea: float
+    bar: float
+    a_dif: float
+    a_dea: float
+
+
+class OpenPositionSignalSummaryOut(BaseModel):
+    trade_date: date
+    active: bool
+    triggered_today: bool
+    recent_window_days: int
+    recent_trigger_date: date | None = None
+
+
 class ScoreHistoryPointOut(BaseModel):
     trade_date: date
     score: float = Field(..., ge=0, le=100)
@@ -90,6 +109,8 @@ class ScoreOut(BaseModel):
     price_bars: list[PriceBarOut] = []
     macd_points: list[MacdPointOut] = []
     turning_points: list[TurningPointOut] = []
+    open_position_signals: list[OpenPositionSignalPointOut] = []
+    open_position_signal: OpenPositionSignalSummaryOut | None = None
     data_summary: ScoreDataSummaryOut | None = None
     data_complete: bool = True
     exclusion_reason: str | None = None

@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
-import type { ScoreResult, Stock } from "../api/types";
+import type {
+  OpenPositionSignalSummary,
+  ScoreResult,
+  Stock,
+} from "../api/types";
 import KLineChart, { ScoreTrendKLine } from "../components/KLineChart";
 import ScoreBadge from "../components/ScoreBadge";
 
@@ -186,10 +190,47 @@ export default function StockQuery() {
             <Metric label="斜率 S" value={result.slope.toFixed(6)} />
           </div>
 
+          <OpenPositionSignalSection signal={result.open_position_signal} />
           <MarketDataSection result={result} />
         </section>
       )}
     </main>
+  );
+}
+
+function OpenPositionSignalSection({
+  signal,
+}: {
+  signal: OpenPositionSignalSummary | null;
+}) {
+  if (!signal) return null;
+  return (
+    <section className="signal-panel panel">
+      <div className="section-head signal-head">
+        <div>
+          <h3>开仓信号</h3>
+          <p className="muted">独立于评分算法的右侧确认信号</p>
+        </div>
+        <span
+          className={`price-change ${signal.active ? "signal-active-pill" : "signal-inactive-pill"}`}
+        >
+          {signal.active ? "当前激活" : "当前未激活"}
+        </span>
+      </div>
+      <div className="signal-grid">
+        <Metric
+          compact
+          label="今日是否首次触发"
+          value={signal.triggered_today ? "是" : "否"}
+        />
+        <Metric
+          compact
+          label={`最近 ${signal.recent_window_days} 个交易日首次触发`}
+          value={signal.recent_trigger_date ?? "无"}
+        />
+        <Metric compact label="信号状态日" value={signal.trade_date} />
+      </div>
+    </section>
   );
 }
 
@@ -224,6 +265,7 @@ function MarketDataSection({ result }: { result: ScoreResult }) {
           bars={bars}
           macdPoints={result.macd_points}
           turningPoints={result.turning_points}
+          openPositionSignals={result.open_position_signals}
         />
       </div>
 

@@ -401,6 +401,30 @@ table.data th {
   gap: 16px;
 }
 
+.signal-panel {
+  padding: 20px;
+}
+
+.signal-head {
+  margin-bottom: 16px;
+}
+
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.signal-active-pill {
+  background: #dbeafe;
+  color: var(--color-primary);
+}
+
+.signal-inactive-pill {
+  background: #f1f5f9;
+  color: var(--color-text-secondary);
+}
+
 .metric-card {
   padding: 18px;
 }
@@ -665,6 +689,7 @@ table.data th {
 
   .query-grid,
   .metric-grid,
+  .signal-grid,
   .scan-summary-grid,
   .market-data-grid {
     grid-template-columns: 1fr;

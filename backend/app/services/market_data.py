@@ -191,7 +191,7 @@ def sync_single_stock(db: Session, code: str) -> Stock:
     return stock
 
 
-def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
+def _cached_aligned_daily_inputs(db: Session, stock: Stock) -> tuple[DailyInput, ...]:
     bars = (
         db.query(DailyBar)
         .filter(DailyBar.stock_code == stock.code)
@@ -204,7 +204,7 @@ def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
         .filter(MoneyFlow.stock_code == stock.code)
         .all()
     }
-    aligned = [
+    return tuple(
         DailyInput(
             trade_date=bar.trade_date,
             open=bar.open,
@@ -217,7 +217,11 @@ def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
         )
         for bar in bars
         if bar.trade_date in flows
-    ]
+    )
+
+
+def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
+    aligned = _cached_aligned_daily_inputs(db, stock)
     if len(aligned) < 79:
         raise DataIncompleteError(
             f"{stock.code} 行情与资金流对齐后仅 {len(aligned)} 个交易日，至少需要79日"
@@ -228,13 +232,13 @@ def build_scoring_input(db: Session, stock: Stock) -> ScoringInput:
         name=stock.name,
         listing_date=stock.listing_date,
         is_st=stock.is_st,
-        rows=tuple(aligned),
+        rows=aligned,
     )
 
 
 def aligned_daily_inputs(db: Session, stock: Stock) -> tuple[DailyInput, ...]:
     """Return cached aligned OHLCV + money-flow rows for API display."""
-    return build_scoring_input(db, stock).rows
+    return _cached_aligned_daily_inputs(db, stock)
 
 
 def tushare_aligned_daily_inputs(

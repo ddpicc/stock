@@ -9,6 +9,7 @@ from typing import Literal, Sequence
 from app.algorithm.engine import DailyInput
 
 Direction = Literal["up", "down"]
+OPEN_POSITION_RECENT_WINDOW_DAYS = 5
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,32 @@ class TurningPoint:
 
 
 @dataclass(frozen=True)
+class OpenPositionSignalPoint:
+    trade_date: date
+    active: bool
+    triggered: bool
+    dif: float
+    dea: float
+    bar: float
+    a_dif: float
+    a_dea: float
+
+
+@dataclass(frozen=True)
+class OpenPositionSignalSummary:
+    trade_date: date
+    active: bool
+    triggered_today: bool
+    recent_window_days: int
+    recent_trigger_date: date | None
+
+
+@dataclass(frozen=True)
 class TurningPointResult:
     macd_points: tuple[MacdPoint, ...]
     turning_points: tuple[TurningPoint, ...]
+    open_position_signals: tuple[OpenPositionSignalPoint, ...]
+    open_position_summary: OpenPositionSignalSummary | None
 
 
 def detect_daily_turning_points(
@@ -60,13 +84,25 @@ def detect_daily_turning_points(
 
     closes = [row.close for row in ordered]
     if not closes:
-        return TurningPointResult(macd_points=(), turning_points=())
+        return TurningPointResult(
+            macd_points=(),
+            turning_points=(),
+            open_position_signals=(),
+            open_position_summary=None,
+        )
 
     dif, dea = compute_macd(closes)
     v_dif = _diff(dif)
     v_dea = _diff(dea)
     a_dif = _diff(v_dif)
     a_dea = _diff(v_dea)
+    open_position_signals, open_position_summary = build_open_position_signals(
+        [row.trade_date for row in ordered],
+        dif,
+        dea,
+        a_dif,
+        a_dea,
+    )
 
     macd_points = tuple(
         MacdPoint(
@@ -83,6 +119,8 @@ def detect_daily_turning_points(
         return TurningPointResult(
             macd_points=macd_points,
             turning_points=(),
+            open_position_signals=open_position_signals,
+            open_position_summary=open_position_summary,
         )
 
     w1, w2, w3 = weights
@@ -123,6 +161,8 @@ def detect_daily_turning_points(
     return TurningPointResult(
         macd_points=macd_points,
         turning_points=tuple(turning_points),
+        open_position_signals=open_position_signals,
+        open_position_summary=open_position_summary,
     )
 
 
@@ -136,6 +176,67 @@ def compute_macd(closes: Sequence[float]) -> tuple[list[float], list[float]]:
     dif = [fast - slow for fast, slow in zip(ema12, ema26, strict=True)]
     dea = _ema(dif, 9)
     return dif, dea
+
+
+def build_open_position_signals(
+    trade_dates: Sequence[date],
+    dif: Sequence[float],
+    dea: Sequence[float],
+    a_dif: Sequence[float],
+    a_dea: Sequence[float],
+    *,
+    recent_window_days: int = OPEN_POSITION_RECENT_WINDOW_DAYS,
+) -> tuple[tuple[OpenPositionSignalPoint, ...], OpenPositionSignalSummary | None]:
+    """Build raw daily open-position states plus first-trigger summary."""
+    if recent_window_days <= 0:
+        raise ValueError("recent_window_days must be positive")
+    if not (
+        len(trade_dates)
+        == len(dif)
+        == len(dea)
+        == len(a_dif)
+        == len(a_dea)
+    ):
+        raise ValueError("open-position signal inputs must have matching lengths")
+    if not trade_dates:
+        return (), None
+
+    points: list[OpenPositionSignalPoint] = []
+    previous_active = False
+    for index, trade_date in enumerate(trade_dates):
+        bar = dif[index] - dea[index]
+        active = (
+            dif[index] > 0
+            and dea[index] > 0
+            and bar > 0
+            and a_dif[index] > 0
+            and a_dea[index] > 0
+        )
+        triggered = active and not previous_active
+        points.append(
+            OpenPositionSignalPoint(
+                trade_date=trade_date,
+                active=active,
+                triggered=triggered,
+                dif=dif[index],
+                dea=dea[index],
+                bar=bar,
+                a_dif=a_dif[index],
+                a_dea=a_dea[index],
+            )
+        )
+        previous_active = active
+
+    recent_points = points[-recent_window_days:]
+    recent_trigger_dates = [item.trade_date for item in recent_points if item.triggered]
+    summary = OpenPositionSignalSummary(
+        trade_date=points[-1].trade_date,
+        active=points[-1].active,
+        triggered_today=points[-1].triggered,
+        recent_window_days=recent_window_days,
+        recent_trigger_date=recent_trigger_dates[-1] if recent_trigger_dates else None,
+    )
+    return tuple(points), summary
 
 
 def turning_candidate(
