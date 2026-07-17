@@ -13,6 +13,7 @@ from app.database import Base
 from app.deps import get_db
 from app.main import app
 from app.models import ScanResult, ScanRun
+from app.services.errors import ScanAlreadyRunningError
 
 
 def _override_db(engine):
@@ -34,8 +35,9 @@ def test_scan_run_requires_token(monkeypatch):
 def test_manual_scan_accepts_trade_date_without_token(monkeypatch):
     called = {}
 
-    def fake_enqueue_scan(db, trade_date=None):
+    def fake_enqueue_scan(db, trade_date=None, idempotent_done=False):
         called["trade_date"] = trade_date
+        called["idempotent_done"] = idempotent_done
         return ScanRun(
             id=7,
             trade_date=date(2026, 6, 24),
@@ -57,6 +59,7 @@ def test_manual_scan_accepts_trade_date_without_token(monkeypatch):
 
     assert response.status_code == 202
     assert called["trade_date"] == date(2026, 6, 24)
+    assert called["idempotent_done"] is False
     assert called["run_id"] == 7
     assert response.json()["trade_date"] == "2026-06-24"
     assert response.json()["status"] == "queued"
@@ -65,8 +68,9 @@ def test_manual_scan_accepts_trade_date_without_token(monkeypatch):
 def test_scan_run_enqueues_async_job(monkeypatch):
     called = {}
 
-    def fake_enqueue_scan(db, trade_date=None):
+    def fake_enqueue_scan(db, trade_date=None, idempotent_done=False):
         called["trade_date"] = trade_date
+        called["idempotent_done"] = idempotent_done
         return ScanRun(
             id=11,
             trade_date=date(2026, 6, 25),
@@ -89,6 +93,7 @@ def test_scan_run_enqueues_async_job(monkeypatch):
 
     assert response.status_code == 202
     assert called["trade_date"] is None
+    assert called["idempotent_done"] is True
     assert called["run_id"] == 11
     assert response.json()["status"] == "queued"
 
@@ -450,3 +455,28 @@ def test_latest_scan_returns_503_when_database_is_unavailable(monkeypatch):
 
     assert response.status_code == 503
     assert response.json()["detail"] == "数据库暂时不可用，请稍后重试"
+
+
+def test_manual_scan_returns_409_when_already_running(monkeypatch):
+    """手工触发遇到正在进行的扫描应返回 409 Conflict。"""
+    run = ScanRun(
+        id=42,
+        trade_date=date(2026, 6, 24),
+        algorithm_version="100002-v1",
+        status="running",
+        total=0,
+        success_count=0,
+        excluded_count=0,
+        failed_count=0,
+    )
+
+    def fake_enqueue_scan(db, trade_date=None, idempotent_done=False):
+        raise ScanAlreadyRunningError(run)
+
+    monkeypatch.setattr("app.api.scan.scanner.enqueue_scan", fake_enqueue_scan)
+    with TestClient(app) as client:
+        response = client.post("/api/scan/manual", json={"trade_date": "2026-06-24"})
+
+    assert response.status_code == 409
+    assert "正在进行中" in response.json()["detail"]
+    assert "run #42" in response.json()["detail"]

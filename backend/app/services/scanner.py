@@ -14,7 +14,11 @@ from app.algorithm.engine import DailyInput, ScoringInput
 from app.config import settings
 from app.models import ScanResult, ScanRun, Stock
 from app.services import factor, market_data, tushare_client
-from app.services.errors import DataIncompleteError, DataSourceError
+from app.services.errors import (
+    DataIncompleteError,
+    DataSourceError,
+    ScanAlreadyRunningError,
+)
 
 logger = logging.getLogger(__name__)
 QUERY_CHUNK_SIZE = 500
@@ -120,6 +124,7 @@ def cancel_run(
     if run.status not in {"queued", "running"}:
         raise RuntimeError(f"扫描任务当前状态为 {run.status}，不可取消")
     run.status = "failed"
+    run.zero_effective = False
     run.error = (reason or "任务已手动取消")[:2000]
     run.finished_at = datetime.now(timezone.utc)
     db.commit()
@@ -127,20 +132,34 @@ def cancel_run(
     return run
 
 
-def run_daily_scan(db: Session) -> ScanRun:
+def run_daily_scan(db: Session, idempotent_done: bool = False) -> ScanRun:
     """Run or return the idempotent scan for the latest trading day."""
-    return run_scan(db)
+    return run_scan(db, idempotent_done=idempotent_done)
 
 
-def run_scan(db: Session, trade_date: date | None = None) -> ScanRun:
-    run, trade_dates, should_execute = start_scan(db, trade_date)
+def run_scan(
+    db: Session,
+    trade_date: date | None = None,
+    idempotent_done: bool = False,
+) -> ScanRun:
+    run, trade_dates, should_execute = start_scan(db, trade_date, idempotent_done=idempotent_done)
     if not should_execute:
         return run
     return execute_scan(db, run.id, trade_dates=trade_dates)
 
 
-def enqueue_scan(db: Session, trade_date: date | None = None) -> ScanRun:
-    run, _, _ = start_scan(db, trade_date, queued=True)
+def enqueue_scan(
+    db: Session,
+    trade_date: date | None = None,
+    idempotent_done: bool = False,
+) -> ScanRun:
+    """入队一次扫描，返回对应的 ScanRun。
+
+    - 默认 (idempotent_done=False) 用于手工触发：若当日已有 done 的 run 会重置重跑，
+      queued/running 则抛 ScanAlreadyRunningError。
+    - idempotent_done=True 用于 cron 等幂等场景：当日已有 done 的 run 时直接返回它，不重跑。
+    """
+    run, _, _ = start_scan(db, trade_date, queued=True, idempotent_done=idempotent_done)
     return run
 
 
@@ -148,6 +167,7 @@ def start_scan(
     db: Session,
     trade_date: date | None = None,
     queued: bool = False,
+    idempotent_done: bool = False,
 ) -> tuple[ScanRun, list[date], bool]:
     trade_dates = (
         _scan_trade_dates()
@@ -168,7 +188,11 @@ def start_scan(
         )
         .one_or_none()
     )
-    if existing and existing.status in {"queued", "running", "done"}:
+    if existing and existing.status in {"queued", "running"}:
+        # 正在排队或运行中，拒绝并发重复触发
+        raise ScanAlreadyRunningError(existing)
+    if existing and existing.status == "done" and idempotent_done:
+        # cron 幂等路径：已完成则直接复用，不重跑
         return existing, trade_dates, False
 
     run = existing or ScanRun(
@@ -178,6 +202,7 @@ def start_scan(
     )
     run.status = "queued" if queued else "running"
     run.error = None
+    run.zero_effective = False
     run.started_at = datetime.now(timezone.utc)
     run.finished_at = None
     run.data_sources = SCAN_SOURCES
@@ -237,6 +262,7 @@ def execute_scan(
         run.success_count = 0
         run.excluded_count = 0
         run.failed_count = 0
+        run.zero_effective = False
         db.commit()
         db.refresh(run)
         stock_map = _prepare_stock_map(db, [bundle.stock for bundle in bundles])
@@ -284,6 +310,9 @@ def execute_scan(
                 db.refresh(run)
 
         run.status = "done"
+        # 跑完但无任何有效评分（success_count==0，典型是当日行情/资金流尚未对齐）
+        # 标记为 zero_effective，状态仍为 done，但前端查看时应提示而非展示空结果
+        run.zero_effective = run.success_count == 0
         run.finished_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(run)
@@ -295,6 +324,7 @@ def execute_scan(
         if run is None:
             raise
         run.status = "failed"
+        run.zero_effective = False
         run.error = str(exc)[:2000]
         run.finished_at = datetime.now(timezone.utc)
         db.commit()

@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -155,6 +156,11 @@ class ScanRun(Base):
     success_count: Mapped[int] = mapped_column(Integer, default=0)
     excluded_count: Mapped[int] = mapped_column(Integer, default=0)
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    # True 表示本次扫描虽正常跑完(status=done)，但无任何有效评分(success_count==0)，
+    # 典型是当日行情/资金流尚未对齐。查看结果时应提示用户而非展示空列表。
+    zero_effective: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     data_sources: Mapped[dict] = mapped_column(JSON, default=dict)
     started_at: Mapped[datetime] = mapped_column(

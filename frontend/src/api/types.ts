@@ -110,9 +110,14 @@ export interface ScanRun {
   algorithm_version: string;
   status: ScanRunStatus;
   total: number;
+  quality_count: number;
+  watch_count: number;
+  weak_count: number;
   success_count: number;
   excluded_count: number;
   failed_count: number;
+  /** 跑完但无有效评分（success_count==0，如数据未对齐），查看时应提示而非展示空结果 */
+  zero_effective: boolean;
   started_at: string;
   finished_at: string | null;
   error: string | null;

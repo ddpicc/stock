@@ -351,6 +351,13 @@ export default function MarketScan() {
         </div>
       )}
 
+      {run?.zero_effective && !isActiveRun && (
+        <div className="alert alert-warning" role="status">
+          该日扫描已结束，但当日行情或资金流尚未完全对齐，未能产生有效评分（成功 0 只）。
+          建议稍后点击「执行该日扫描」重新运行。
+        </div>
+      )}
+
       <section className="metric-grid scan-summary-grid">
         <Metric
           label="交易日"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -92,10 +93,61 @@ def test_run_daily_scan_returns_existing_done_run(monkeypatch):
         db.commit()
         monkeypatch.setattr(scanner, "_scan_trade_dates", lambda: [date(2026, 6, 25)])
 
-        returned = scanner.run_daily_scan(db)
+        # cron 幂等路径：done 状态直接返回，不重跑
+        returned = scanner.run_daily_scan(db, idempotent_done=True)
 
     assert returned.id == run.id
     assert returned.status == "done"
+
+
+def test_manual_enqueue_reruns_when_done(monkeypatch):
+    """手工触发（idempotent_done=False）遇到 done 的 run 应重置为 queued 重跑。"""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+    with Session(engine) as db:
+        run = ScanRun(
+            trade_date=trade_date,
+            algorithm_version="100002-v1",
+            status="done",
+            success_count=10,
+            zero_effective=False,
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        original_id = run.id
+
+        rerun = scanner.enqueue_scan(db, trade_date)
+
+    assert rerun.id == original_id  # 复用同一行（唯一约束）
+    assert rerun.status == "queued"
+    assert rerun.success_count == 0
+    assert rerun.zero_effective is False
+
+
+def test_enqueue_rejects_when_running(monkeypatch):
+    """当日已有 queued/running 的 run 时，手工触发应抛 ScanAlreadyRunningError。"""
+    from app.services.errors import ScanAlreadyRunningError
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+    with Session(engine) as db:
+        run = ScanRun(
+            trade_date=trade_date,
+            algorithm_version="100002-v1",
+            status="running",
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+
+        with pytest.raises(ScanAlreadyRunningError) as exc_info:
+            scanner.enqueue_scan(db, trade_date)
+        assert exc_info.value.run.id == run.id
 
 
 def test_run_scan_uses_specified_trade_date(monkeypatch):
@@ -443,3 +495,56 @@ def test_unfinished_runs_lists_queued_and_running():
         runs = scanner.unfinished_runs(db)
 
     assert [run.status for run in runs] == ["queued", "running"]
+
+
+def test_execute_scan_marks_zero_effective_when_all_excluded(monkeypatch):
+    """全量 excluded（数据未对齐）→ done + zero_effective=True。"""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    # rows 最后一天比 trade_date 早一天 → 触发「未对齐」excluded
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows_ending_at(date(2026, 6, 24), 80),
+    )
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+    monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
+
+    with Session(engine) as db:
+        run = scanner.run_scan(db, trade_date)
+
+    assert run.status == "done"
+    assert run.success_count == 0
+    assert run.zero_effective is True
+
+
+def test_execute_scan_zero_effective_false_when_has_scores(monkeypatch):
+    """有评分成功 → done + zero_effective=False。"""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    trade_date = date(2026, 6, 25)
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows_ending_at(trade_date, 80),
+    )
+    monkeypatch.setattr(scanner, "_scan_trade_dates", lambda end_date=None: [trade_date])
+    monkeypatch.setattr(scanner, "_build_scan_inputs", lambda dates: [bundle])
+
+    with Session(engine) as db:
+        run = scanner.run_scan(db, trade_date)
+
+    assert run.status == "done"
+    assert run.success_count == 1
+    assert run.zero_effective is False

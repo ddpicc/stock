@@ -146,6 +146,8 @@ class ScanRunOut(BaseModel):
     success_count: int
     excluded_count: int
     failed_count: int
+    # 是否为「跑完但无有效评分」的无效扫描（success_count==0，如数据未对齐）
+    zero_effective: bool = False
     started_at: datetime
     finished_at: datetime | None = None
     error: str | None = None

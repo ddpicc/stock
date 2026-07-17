@@ -320,6 +320,16 @@ table.data th {
   font-size: 14px;
 }
 
+.alert-warning {
+  margin-top: 12px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
 .status-panel {
   padding: 20px;
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);

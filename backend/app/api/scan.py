@@ -14,6 +14,7 @@ from app.database import SessionLocal
 from app.deps import get_db, require_scan_token
 from app.models import ScanResult, ScanRun
 from app.services import scanner
+from app.services.errors import ScanAlreadyRunningError
 
 router = APIRouter(prefix="/scan", tags=["scan"])
 logger = logging.getLogger(__name__)
@@ -32,9 +33,13 @@ def run_scan(
     db: Session = Depends(get_db),
 ) -> schemas.ScanTriggerOut:
     try:
-        run = scanner.enqueue_scan(db)
+        run = scanner.enqueue_scan(db, idempotent_done=True)
         _schedule_scan(background_tasks, run.id)
         return _trigger_out(run)
+    except ScanAlreadyRunningError as exc:
+        # cron 幂等路径下理论上不会发生（done 会直接返回），防御性返回当前进行中的 run
+        _schedule_scan(background_tasks, exc.run.id)
+        return _trigger_out(exc.run)
     except SQLAlchemyError as exc:
         _raise_db_unavailable("daily market scan", exc)
 
@@ -54,6 +59,11 @@ def run_scan_manual(
             db,
             None if payload is None else payload.trade_date,
         )
+    except ScanAlreadyRunningError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
