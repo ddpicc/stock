@@ -22,7 +22,7 @@ def upgrade() -> None:
                 "zero_effective",
                 sa.Boolean(),
                 nullable=False,
-                server_default=sa.text("0"),
+                server_default=sa.text("false"),
             )
         )
     # 回填存量数据：success_count==0 的 done run 标记为无效评分（数据未对齐等情况）

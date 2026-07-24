@@ -18,4 +18,6 @@ COPY app ./app
 RUN addgroup --system app && adduser --system --ingroup app app
 USER app
 EXPOSE 8080
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
+# Apply pending DB migrations before starting the app, so schema stays in sync
+# with the models on every deploy. Uses DATABASE_URL from the environment.
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
