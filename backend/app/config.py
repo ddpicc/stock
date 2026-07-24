@@ -71,6 +71,17 @@ class Settings:
         default_factory=lambda: int(_env("HISTORY_BARS", "320"))
     )
 
+    # 实时分钟级 MACD：分钟 K 线回看根数。15min 周期下 240 根 ≈ 10 个交易日。
+    realtime_macd_bars: int = field(
+        default_factory=lambda: int(_env("REALTIME_MACD_BARS", "240"))
+    )
+
+    # 实时 MACD 分钟 K 缓存秒数。普通 tushare 账号 stk_mins 限频 1 次/小时，
+    # 缓存需 >= 3600；历史 MACD 序列按此频率刷新，末根柱状图随新浪实时价秒级跳动。
+    realtime_macd_cache_seconds: int = field(
+        default_factory=lambda: int(_env("REALTIME_MACD_CACHE_SECONDS", "3600"))
+    )
+
     # Token required by the external cron trigger for market scans.
     scan_token: str = field(default_factory=lambda: _env("SCAN_TOKEN", ""))
 

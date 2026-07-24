@@ -69,6 +69,36 @@ class OpenPositionSignalSummaryOut(BaseModel):
     recent_trigger_date: date | None = None
 
 
+class RealtimeMacdPointOut(BaseModel):
+    trade_time: datetime
+    dif: float
+    dea: float
+    v_dif: float
+    a_dif: float
+
+
+class RealtimeTurningPointOut(BaseModel):
+    trade_time: datetime
+    direction: Literal["up", "down"]
+    confidence: float = Field(..., ge=0, le=1)
+    v_dif: float
+    a_dif: float
+    dif: float
+    dea: float
+    threshold: float
+
+
+class RealtimeMacdOut(BaseModel):
+    code: str
+    period: str
+    realtime_price: float
+    realtime_time: datetime
+    is_market_open: bool
+    macd_points: list[RealtimeMacdPointOut]
+    turning_points: list[RealtimeTurningPointOut]
+    open_position_signal: OpenPositionSignalSummaryOut | None = None
+
+
 class ScoreHistoryPointOut(BaseModel):
     trade_date: date
     score: float = Field(..., ge=0, le=100)

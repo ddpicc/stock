@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import logging
 from typing import Any
 
 from app.config import settings
 from app.services.errors import DataSourceConfigurationError, DataSourceError
 
+
+logger = logging.getLogger(__name__)
 
 SOURCE = "tushare_moneyflow"
 MARKET_SOURCE = "tushare_daily_adj_factor"
@@ -376,3 +379,150 @@ def get_money_flow_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Minute K-lines and realtime quotes (for realtime MACD)
+# ---------------------------------------------------------------------------
+
+SUPPORTED_MINUTE_FREQS = ("5min", "15min", "30min", "60min")
+
+# In-process cache for stk_mins, keyed by (ts_code, freq).
+# stk_mins is rate-limited to ~1 call/minute on Tushare, so the same (code,
+# freq) window is reused within realtime_macd_cache_seconds.
+_minute_kline_cache: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+
+
+def _parse_trade_datetime(value: Any) -> datetime | None:
+    """Parse tushare stk_mins trade_time (``YYYY-MM-DD HH:MM:SS``) into datetime."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y%m%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _normalize_minute_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize stk_mins rows to a stable schema with a ``trade_time`` datetime."""
+    rows: list[dict[str, Any]] = []
+    for raw in records:
+        trade_time = _parse_trade_datetime(raw.get("trade_time"))
+        ts_code = str(raw.get("ts_code") or "").strip().upper()
+        close = _to_float(raw.get("close"))
+        if trade_time is None or not ts_code or close is None:
+            continue
+        rows.append(
+            {
+                "ts_code": ts_code,
+                "trade_time": trade_time,
+                "open": float(raw.get("open") or 0),
+                "high": float(raw.get("high") or 0),
+                "low": float(raw.get("low") or 0),
+                "close": float(close),
+                "volume": float(raw.get("vol") or 0),
+                "amount": float(raw.get("amount") or 0),
+            }
+        )
+    rows.sort(key=lambda item: item["trade_time"])
+    return rows
+
+
+def get_minute_history(
+    ts_code: str, freq: str, start_date: date, end_date: date
+) -> list[dict[str, Any]]:
+    """Return normalized minute K-lines for one stock over a date range.
+
+    ``freq`` must be one of ``SUPPORTED_MINUTE_FREQS`` (lowercase). Results are
+    cached per ``(ts_code, freq)`` for ``realtime_macd_cache_seconds``. Ordinary
+    tushare accounts are rate-limited to ~1 stk_mins call/hour, so on a refresh
+    failure we fall back to the previous cached window (stale-but-usable) rather
+    than failing the whole request — the realtime price still updates the last
+    bar each poll. A cold cache with no fallback still raises.
+    """
+    if freq not in SUPPORTED_MINUTE_FREQS:
+        raise ValueError(f"不支持的分钟周期: {freq}")
+
+    ts_code = to_ts_code(ts_code)
+    cache_key = (ts_code, freq)
+    cache_seconds = settings.realtime_macd_cache_seconds
+    now = datetime.now().timestamp()
+    cached = _minute_kline_cache.get(cache_key)
+    if cached and now - cached[0] < cache_seconds:
+        return cached[1]
+
+    try:
+        frame = _get_pro().stk_mins(
+            ts_code=ts_code,
+            freq=freq,
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+            fields="ts_code,trade_time,open,high,low,close,vol,amount",
+        )
+    except Exception as exc:  # noqa: BLE001
+        # Rate limit or transient failure: serve stale cache if we have one.
+        if cached:
+            logger.warning(
+                "stk_mins refresh failed (%s); serving stale minute cache for %s %s",
+                exc, ts_code, freq,
+            )
+            return cached[1]
+        raise DataSourceError("Tushare 分钟K线拉取超时或失败，请重试") from exc
+    required = {"ts_code", "trade_time", "close"}
+    if frame is None or not required.issubset(frame.columns):
+        if cached:
+            logger.warning("stk_mins returned empty/invalid; serving stale cache")
+            return cached[1]
+        raise DataSourceError("Tushare 分钟K线缺少必要字段")
+    rows = _normalize_minute_rows(frame.to_dict(orient="records"))
+    _minute_kline_cache[cache_key] = (now, rows)
+    return rows
+
+
+def get_realtime_price(code: str) -> dict[str, Any]:
+    """Return the realtime quote for a single A-share via Sina.
+
+    ``code`` is a bare 6-digit code (e.g. ``600000``). Sina needs no token and
+    is not rate-limited like stk_mins, so this is safe to call on every poll.
+    Returns ``{code, price, trade_time}`` with ``trade_time`` as a datetime.
+    """
+    bare = code.strip()
+    if not bare.isdigit() or len(bare) != 6:
+        raise ValueError(f"实时报价要求 6 位裸代码，收到: {code}")
+    try:
+        from tushare.stock.trading import get_realtime_quotes
+    except ImportError as exc:  # noqa: BLE001
+        raise DataSourceConfigurationError("未安装 Tushare") from exc
+    try:
+        frame = get_realtime_quotes(bare)
+    except Exception as exc:  # noqa: BLE001
+        raise DataSourceError("实时行情拉取超时或失败，请重试") from exc
+    if frame is None or frame.empty or "price" not in frame.columns:
+        raise DataSourceError("实时行情返回为空或缺少 price 字段")
+    record = frame.iloc[0].to_dict()
+    price = _to_float(record.get("price"))
+    if price is None or price <= 0:
+        raise DataSourceError("实时行情返回无效价格")
+    date_str = str(record.get("date") or "").strip()
+    time_str = str(record.get("time") or "").strip()
+    trade_time: datetime | None = None
+    if date_str and time_str:
+        try:
+            trade_time = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            trade_time = None
+    return {
+        "code": bare,
+        "price": float(price),
+        "trade_time": trade_time,
+    }

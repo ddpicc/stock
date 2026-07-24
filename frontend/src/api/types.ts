@@ -102,6 +102,38 @@ export interface ScoreDataSummary {
   low_60d: number;
 }
 
+export type RealtimeMacdPeriod = "15min" | "30min";
+
+export interface RealtimeMacdPoint {
+  trade_time: string;
+  dif: number;
+  dea: number;
+  v_dif: number;
+  a_dif: number;
+}
+
+export interface RealtimeTurningPoint {
+  trade_time: string;
+  direction: "up" | "down";
+  confidence: number;
+  v_dif: number;
+  a_dif: number;
+  dif: number;
+  dea: number;
+  threshold: number;
+}
+
+export interface RealtimeMacdResult {
+  code: string;
+  period: string;
+  realtime_price: number;
+  realtime_time: string;
+  is_market_open: boolean;
+  macd_points: RealtimeMacdPoint[];
+  turning_points: RealtimeTurningPoint[];
+  open_position_signal: OpenPositionSignalSummary | null;
+}
+
 export type ScanRunStatus = "queued" | "running" | "done" | "failed";
 
 export interface ScanRun {

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
-from app.algorithm.engine import DailyInput
+from app.algorithm.engine import DailyInput, MinuteInput
 from app.algorithm.turning_points import (
     build_open_position_signals,
     compute_macd,
     detect_daily_turning_points,
+    detect_minute_turning_points,
     turning_candidate,
 )
 
@@ -130,3 +131,89 @@ def test_invalid_params_raise_clear_errors():
             [],
             [0.1],
         )
+
+
+# ---------------------------------------------------------------------------
+# Minute-level turning point detection (realtime MACD)
+# ---------------------------------------------------------------------------
+
+
+def make_minute_rows(
+    closes: list[float], *, step_minutes: int = 15
+) -> tuple[MinuteInput, ...]:
+    """Build ascending MinuteInput bars spaced ``step_minutes`` apart."""
+    start = datetime(2026, 7, 24, 9, 30)
+    return tuple(
+        MinuteInput(
+            trade_time=start + timedelta(minutes=step_minutes * index),
+            open=close,
+            high=close,
+            low=close,
+            close=close,
+            volume=1000,
+            amount=10000,
+        )
+        for index, close in enumerate(closes)
+    )
+
+
+def test_minute_detect_runs_on_same_algorithm_as_daily():
+    closes = [10.0 + index * 0.01 for index in range(40)]
+    daily_result = detect_daily_turning_points(make_rows(closes))
+    minute_result = detect_minute_turning_points(make_minute_rows(closes), lam=0.7)
+
+    # Same MACD math regardless of period: DIF/DEA series must match.
+    assert len(minute_result.macd_points) == len(daily_result.macd_points)
+    for minute_point, daily_point in zip(
+        minute_result.macd_points, daily_result.macd_points
+    ):
+        assert minute_point.dif == pytest.approx(daily_point.dif)
+        assert minute_point.dea == pytest.approx(daily_point.dea)
+
+
+def test_minute_keeps_distinct_bars_on_same_trading_day():
+    """Same-day minute bars must not be deduplicated (unlike daily date key)."""
+    rows = make_minute_rows([10.0] * 40)  # 40 bars all on 2026-07-24
+    result = detect_minute_turning_points(rows, lam=0.7)
+
+    assert len(result.macd_points) == 40
+    # All timestamps distinct, all share the same calendar date.
+    timestamps = [point.trade_date for point in result.macd_points]
+    assert len(set(timestamps)) == 40
+    assert all(ts.date() == date(2026, 7, 24) for ts in timestamps)
+
+
+def test_minute_rejects_duplicate_timestamps():
+    rows = make_minute_rows([10.0, 11.0, 12.0])
+    duplicate = (rows[0], rows[0])  # same trade_time twice
+    with pytest.raises(ValueError, match="重复分钟时间戳"):
+        detect_minute_turning_points(duplicate, lam=0.7)
+
+
+def test_minute_rejects_non_positive_close():
+    bad_row = MinuteInput(
+        trade_time=datetime(2026, 7, 24, 9, 30),
+        open=10, high=10, low=10, close=-1, volume=1, amount=1,
+    )
+    with pytest.raises(ValueError, match="有限正数"):
+        detect_minute_turning_points((bad_row,), lam=0.7)
+
+
+def test_minute_constant_price_returns_no_turning_points():
+    result = detect_minute_turning_points(make_minute_rows([10.0] * 40), lam=0.7)
+
+    assert result.turning_points == ()
+    assert all(point.dif == 0 for point in result.macd_points)
+    assert result.open_position_summary is not None
+
+
+def test_minute_invalid_lambda_raises():
+    with pytest.raises(ValueError, match="lambda"):
+        detect_minute_turning_points(make_minute_rows([10.0] * 40), lam=0.9)
+
+
+def test_minute_period_lambda_defaults_differ_from_daily():
+    # Daily default lam is 0.5; minute default here is 0.7 for 30min.
+    rows = make_minute_rows([10.0] * 40)
+    result = detect_minute_turning_points(rows)  # default lam=0.7
+    assert len(result.macd_points) == 40

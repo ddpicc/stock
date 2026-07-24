@@ -1,7 +1,8 @@
 """Stock search and single-stock score endpoints."""
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import replace
+from datetime import datetime, time
 import logging
 from zoneinfo import ZoneInfo
 
@@ -9,8 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.algorithm import AlgorithmNotConfirmedError
-from app.algorithm.turning_points import detect_daily_turning_points
+from app.algorithm import AlgorithmNotConfirmedError, ensure_algorithm_ready
+from app.algorithm.engine import MinuteInput
+from app.algorithm.turning_points import (
+    detect_daily_turning_points,
+    detect_minute_turning_points,
+)
+from app.config import settings
 from app.deps import get_db
 from app.models import Stock
 from app.services import factor, market_data, tickflow_client, tushare_client
@@ -27,6 +33,13 @@ SCORE_HISTORY_LIMIT = 30
 DISPLAY_BAR_LIMIT = 80
 TURNING_POINT_CALC_BAR_LIMIT = 180
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
+# Per docs/100003 §5.2: 15min→0.8, 30min→0.7.
+PERIOD_LAMBDA = {"15min": 0.8, "30min": 0.7}
+# A-share continuous trading sessions, used to detect market-open state.
+MARKET_SESSIONS = (
+    (time(9, 30), time(11, 30)),
+    (time(13, 0), time(15, 0)),
+)
 
 
 @router.get("/search", response_model=list[schemas.StockOut])
@@ -60,8 +73,6 @@ def score_stock(
     if not (code.isdigit() and len(code) == 6):
         raise HTTPException(status_code=400, detail="股票代码必须是6位数字")
     try:
-        from app.algorithm import ensure_algorithm_ready
-
         ensure_algorithm_ready()
         stock = db.get(Stock, code)
         if stock is None:
@@ -232,3 +243,126 @@ def _summary(rows: tuple) -> schemas.ScoreDataSummaryOut | None:
         high_60d=max(row.high for row in recent_60),
         low_60d=min(row.low for row in recent_60),
     )
+
+
+def _is_market_open(now: datetime) -> bool:
+    """True if ``now`` (Asia/Shanghai) is inside an A-share trading session."""
+    # Saturday/Sunday closed.
+    if now.weekday() >= 5:
+        return False
+    current = now.time()
+    return any(start <= current <= end for start, end in MARKET_SESSIONS)
+
+
+@router.get("/{code}/realtime-macd", response_model=schemas.RealtimeMacdOut)
+def realtime_macd(
+    code: str,
+    period: str = Query("30min", pattern="^(15min|30min)$"),
+    db: Session = Depends(get_db),
+) -> schemas.RealtimeMacdOut:
+    """Return realtime minute-level MACD + turning points for one stock.
+
+    Strategy: fetch cached forward-adjusted minute bars (stk_mins, rate-limited
+    and reused within the cache window), replace the last (still-forming) bar's
+    close with the realtime price from Sina (no token, no rate limit), then
+    recompute MACD/turning points over the full series.
+    """
+    if not (code.isdigit() and len(code) == 6):
+        raise HTTPException(status_code=400, detail="股票代码必须是6位数字")
+    try:
+        ensure_algorithm_ready()
+        stock = db.get(Stock, code)
+        if stock is None:
+            stock = market_data.sync_stock_from_tushare(db, code)
+
+        now = datetime.now(LOCAL_TIMEZONE)
+        market_open = _is_market_open(now)
+        lam = PERIOD_LAMBDA[period]
+
+        minute_rows = list(
+            market_data.recent_minute_inputs(
+                stock,
+                freq=period,
+                bars=settings.realtime_macd_bars,
+                end_date=now.date(),
+            )
+        )
+        if not minute_rows:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="该股票暂无分钟K线数据",
+            )
+
+        realtime = tushare_client.get_realtime_price(code)
+        # Forward-adjust the realtime price to match the historical series.
+        # Historical bars are scaled by adj/latest_adj; the realtime price is
+        # the latest day's raw price, whose adj == latest_adj, so ratio == 1
+        # and no scaling is needed. Replace the last (forming) bar's close.
+        minute_rows[-1] = replace(minute_rows[-1], close=realtime["price"])
+
+        result = detect_minute_turning_points(minute_rows, lam=lam)
+        summary = result.open_position_summary
+
+        return schemas.RealtimeMacdOut(
+            code=stock.code,
+            period=period,
+            realtime_price=realtime["price"],
+            realtime_time=realtime["trade_time"] or now,
+            is_market_open=market_open,
+            macd_points=[
+                schemas.RealtimeMacdPointOut(
+                    trade_time=point.trade_date,
+                    dif=point.dif,
+                    dea=point.dea,
+                    v_dif=point.v_dif,
+                    a_dif=point.a_dif,
+                )
+                for point in result.macd_points
+            ],
+            turning_points=[
+                schemas.RealtimeTurningPointOut(
+                    trade_time=point.trade_date,
+                    direction=point.direction,
+                    confidence=point.confidence,
+                    v_dif=point.v_dif,
+                    a_dif=point.a_dif,
+                    dif=point.dif,
+                    dea=point.dea,
+                    threshold=point.threshold,
+                )
+                for point in result.turning_points
+            ],
+            open_position_signal=(
+                schemas.OpenPositionSignalSummaryOut(
+                    trade_date=summary.trade_date,
+                    active=summary.active,
+                    triggered_today=summary.triggered_today,
+                    recent_window_days=summary.recent_window_days,
+                    recent_trigger_date=summary.recent_trigger_date,
+                )
+                if summary is not None
+                else None
+            ),
+        )
+    except HTTPException:
+        raise
+    except AlgorithmNotConfirmedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except DataSourceConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except DataIncompleteError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except DataSourceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        ) from exc

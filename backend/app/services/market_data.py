@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import math
 from typing import Any, Iterable
 
 from sqlalchemy.orm import Session
 
-from app.algorithm.engine import DailyInput, ScoringInput
+from app.algorithm.engine import DailyInput, MinuteInput, ScoringInput
 from app.config import settings
 from app.models import DailyBar, MoneyFlow, Stock
 from app.services import tickflow_client, tushare_client
@@ -278,3 +279,65 @@ def recent_tushare_price_bars(
     if not rows:
         return tuple()
     return rows[-bars:]
+
+
+# How many natural days to span when fetching minute bars so that `bars` of
+# them are available. A-share has 4 trading hours per session; 15min -> 16
+# bars/day, 30min -> 8 bars/day. We over-fetch calendar days then trim.
+def _minute_lookback_calendar_days(freq: str, bars: int) -> int:
+    bars_per_day = {"5min": 48, "15min": 16, "30min": 8, "60min": 4}.get(freq, 16)
+    trading_days_needed = math.ceil(bars / bars_per_day)
+    # 1 natural day ≈ 0.7 trading days; add a 30% safety margin.
+    return max(int(trading_days_needed / 0.7 * 1.3), 10)
+
+
+def recent_minute_inputs(
+    stock: Stock,
+    *,
+    freq: str,
+    bars: int,
+    end_date: date | None = None,
+) -> tuple[MinuteInput, ...]:
+    """Return forward-adjusted minute bars for one stock.
+
+    Pulls stk_mins plus the daily adj-factor table, forward-adjusts OHLC by
+    ``adj / latest_adj`` (volume/amount untouched), and trims to the last
+    ``bars`` rows. The minute K cache in tushare_client deduplicates the
+    network call within the rate-limit window.
+    """
+    if freq not in tushare_client.SUPPORTED_MINUTE_FREQS:
+        raise ValueError(f"不支持的分钟周期: {freq}")
+    end_date = end_date or date.today()
+    start_date = end_date - timedelta(days=_minute_lookback_calendar_days(freq, bars))
+    raw_rows = tushare_client.get_minute_history(stock.symbol, freq, start_date, end_date)
+    if not raw_rows:
+        return tuple()
+
+    adj_rows = tushare_client.get_adj_factor_history(
+        stock.symbol, start_date, end_date
+    )
+    adj_by_date = {row["trade_date"]: row["adj_factor"] for row in adj_rows}
+    if not adj_by_date:
+        raise DataIncompleteError(f"{stock.code} 未取得复权因子，无法做分钟复权")
+    latest_adj = latest_adj_factor(adj_by_date, sorted(adj_by_date))
+    if not latest_adj:
+        raise DataIncompleteError(f"{stock.code} 未取得有效复权因子")
+
+    minute_inputs: list[MinuteInput] = []
+    for raw in raw_rows:
+        adj = adj_by_date.get(raw["trade_time"].date())
+        if not adj:
+            continue
+        ratio = adj / latest_adj
+        minute_inputs.append(
+            MinuteInput(
+                trade_time=raw["trade_time"],
+                open=raw["open"] * ratio,
+                high=raw["high"] * ratio,
+                low=raw["low"] * ratio,
+                close=raw["close"] * ratio,
+                volume=raw["volume"],
+                amount=raw["amount"],
+            )
+        )
+    return tuple(minute_inputs[-bars:])

@@ -3,6 +3,10 @@ import type {
   MacdPoint,
   OpenPositionSignalPoint,
   PriceBar,
+  RealtimeMacdPeriod,
+  RealtimeMacdPoint,
+  RealtimeMacdResult,
+  RealtimeTurningPoint,
   ScanLatest,
   ScanRun,
   ScanTradeDates,
@@ -52,6 +56,14 @@ function normalizeScoreResult(payload: ScoreResult): ScoreResult {
   };
 }
 
+function normalizeRealtimeMacd(payload: RealtimeMacdResult): RealtimeMacdResult {
+  return {
+    ...payload,
+    macd_points: asArray<RealtimeMacdPoint>(payload.macd_points),
+    turning_points: asArray<RealtimeTurningPoint>(payload.turning_points),
+  };
+}
+
 export const api = {
   searchStocks(q: string): Promise<Stock[]> {
     return http
@@ -63,6 +75,14 @@ export const api = {
     return http
       .get<ScoreResult>(`/stocks/${encodeURIComponent(code)}/score`)
       .then((r) => normalizeScoreResult(r.data));
+  },
+
+  getRealtimeMacd(code: string, period: RealtimeMacdPeriod): Promise<RealtimeMacdResult> {
+    return http
+      .get<RealtimeMacdResult>(`/stocks/${encodeURIComponent(code)}/realtime-macd`, {
+        params: { period },
+      })
+      .then((r) => normalizeRealtimeMacd(r.data));
   },
 
   getLatestScan(limit = 20, tradeDate?: string): Promise<ScanLatest> {

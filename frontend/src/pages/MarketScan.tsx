@@ -201,9 +201,13 @@ export default function MarketScan() {
             algorithm_version: result.algorithm_version,
             status: result.status,
             total: activeRun?.id === result.run_id ? activeRun.total : 0,
+            quality_count: activeRun?.id === result.run_id ? activeRun.quality_count : 0,
+            watch_count: activeRun?.id === result.run_id ? activeRun.watch_count : 0,
+            weak_count: activeRun?.id === result.run_id ? activeRun.weak_count : 0,
             success_count: activeRun?.id === result.run_id ? activeRun.success_count : 0,
             excluded_count: activeRun?.id === result.run_id ? activeRun.excluded_count : 0,
             failed_count: activeRun?.id === result.run_id ? activeRun.failed_count : 0,
+            zero_effective: activeRun?.id === result.run_id ? activeRun.zero_effective : false,
             started_at:
               activeRun?.id === result.run_id
                 ? activeRun.started_at

@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 import math
 from typing import Literal, Sequence
 
-from app.algorithm.engine import DailyInput
+from app.algorithm.engine import DailyInput, MinuteInput
 
 Direction = Literal["up", "down"]
 OPEN_POSITION_RECENT_WINDOW_DAYS = 5
@@ -14,7 +14,7 @@ OPEN_POSITION_RECENT_WINDOW_DAYS = 5
 
 @dataclass(frozen=True)
 class MacdPoint:
-    trade_date: date
+    trade_date: date | datetime
     dif: float
     dea: float
     v_dif: float
@@ -23,7 +23,7 @@ class MacdPoint:
 
 @dataclass(frozen=True)
 class TurningPoint:
-    trade_date: date
+    trade_date: date | datetime
     direction: Direction
     confidence: float
     v_dif: float
@@ -35,7 +35,7 @@ class TurningPoint:
 
 @dataclass(frozen=True)
 class OpenPositionSignalPoint:
-    trade_date: date
+    trade_date: date | datetime
     active: bool
     triggered: bool
     dif: float
@@ -47,11 +47,11 @@ class OpenPositionSignalPoint:
 
 @dataclass(frozen=True)
 class OpenPositionSignalSummary:
-    trade_date: date
+    trade_date: date | datetime
     active: bool
     triggered_today: bool
     recent_window_days: int
-    recent_trigger_date: date | None
+    recent_trigger_date: date | datetime | None
 
 
 @dataclass(frozen=True)
@@ -166,6 +166,115 @@ def detect_daily_turning_points(
     )
 
 
+def detect_minute_turning_points(
+    rows: Sequence[MinuteInput],
+    *,
+    lam: float = 0.7,
+    n: int = 20,
+    weights: tuple[float, float, float] = (0.40, 0.35, 0.25),
+    c_th: float = 0.55,
+) -> TurningPointResult:
+    """Detect intraday turning points from ascending minute-bar rows.
+
+    Same algorithm as :func:`detect_daily_turning_points`, but keyed on the
+    full ``trade_time`` timestamp instead of a trading date, so multiple bars
+    on one day stay distinct. ``lam`` should follow docs/100003 §5.2:
+    60min→0.6, 30min→0.7, 15min→0.8.
+    """
+    _validate_params(lam, n, weights, c_th)
+    ordered = tuple(sorted(rows, key=lambda row: row.trade_time))
+    if len(ordered) != len({row.trade_time for row in ordered}):
+        raise ValueError("拐点算法输入数据包含重复分钟时间戳")
+    for row in ordered:
+        if not math.isfinite(row.close) or row.close <= 0:
+            raise ValueError("拐点算法要求收盘价为有限正数")
+
+    closes = [row.close for row in ordered]
+    if not closes:
+        return TurningPointResult(
+            macd_points=(),
+            turning_points=(),
+            open_position_signals=(),
+            open_position_summary=None,
+        )
+
+    dif, dea = compute_macd(closes)
+    v_dif = _diff(dif)
+    v_dea = _diff(dea)
+    a_dif = _diff(v_dif)
+    a_dea = _diff(v_dea)
+    # build_open_position_signals keys points by the per-row time; reuse it
+    # directly since it only needs the timestamps as opaque identifiers.
+    open_position_signals, open_position_summary = build_open_position_signals(
+        [row.trade_time for row in ordered],
+        dif,
+        dea,
+        a_dif,
+        a_dea,
+    )
+
+    macd_points = tuple(
+        MacdPoint(
+            trade_date=row.trade_time,
+            dif=dif[index],
+            dea=dea[index],
+            v_dif=v_dif[index],
+            a_dif=a_dif[index],
+        )
+        for index, row in enumerate(ordered)
+    )
+
+    if len(ordered) < n + 3:
+        return TurningPointResult(
+            macd_points=macd_points,
+            turning_points=(),
+            open_position_signals=open_position_signals,
+            open_position_summary=open_position_summary,
+        )
+
+    w1, w2, w3 = weights
+    turning_points: list[TurningPoint] = []
+    for t in range(n + 2, len(ordered)):
+        sigma_a = _std(a_dif[t - n : t])
+        sigma_v = _std(v_dif[t - n : t])
+        if sigma_a <= 0 or sigma_v <= 0:
+            continue
+
+        theta = lam * sigma_a
+        direction = turning_candidate(t, v_dif, a_dif, theta)
+        if direction is None:
+            continue
+
+        jump_a = abs(a_dif[t] - a_dif[t - 1])
+        jump_v = abs(v_dif[t] - v_dif[t - 1])
+        eta = 1.0 if a_dea[t] * a_dif[t] > 0 else 0.0
+        confidence = (
+            w1 * _norm(jump_a / sigma_a)
+            + w2 * _norm(jump_v / sigma_v)
+            + w3 * eta
+        )
+        if confidence > c_th:
+            turning_points.append(
+                TurningPoint(
+                    trade_date=ordered[t].trade_time,
+                    direction=direction,
+                    confidence=confidence,
+                    v_dif=v_dif[t],
+                    a_dif=a_dif[t],
+                    dif=dif[t],
+                    dea=dea[t],
+                    threshold=theta,
+                )
+            )
+
+    return TurningPointResult(
+        macd_points=macd_points,
+        turning_points=tuple(turning_points),
+        open_position_signals=open_position_signals,
+        open_position_summary=open_position_summary,
+    )
+
+
 def compute_macd(closes: Sequence[float]) -> tuple[list[float], list[float]]:
     """Return DIF and DEA for close prices using EMA(12), EMA(26), EMA(9)."""
     values = [float(value) for value in closes]
@@ -179,7 +288,7 @@ def compute_macd(closes: Sequence[float]) -> tuple[list[float], list[float]]:
 
 
 def build_open_position_signals(
-    trade_dates: Sequence[date],
+    trade_dates: Sequence[date | datetime],
     dif: Sequence[float],
     dea: Sequence[float],
     a_dif: Sequence[float],

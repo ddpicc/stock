@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import math
 import statistics
 from typing import Any, Literal
@@ -26,6 +26,25 @@ class DailyInput:
     volume: float
     amount: float
     net_amount: float
+
+
+@dataclass(frozen=True)
+class MinuteInput:
+    """Intraday OHLCV bar keyed by a full datetime (for realtime minute MACD).
+
+    Mirrors DailyInput but uses a ``trade_time`` timestamp so multiple bars on
+    the same trading day stay distinct. ``net_amount`` has no intraday source,
+    so it defaults to 0.0.
+    """
+
+    trade_time: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    amount: float
+    net_amount: float = 0.0
 
 
 @dataclass(frozen=True)
