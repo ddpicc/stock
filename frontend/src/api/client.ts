@@ -8,6 +8,7 @@ import type {
   RealtimeMacdResult,
   RealtimeTurningPoint,
   ScanLatest,
+  ScanResult,
   ScanRun,
   ScanTradeDates,
   ScanTrigger,
@@ -64,6 +65,14 @@ function normalizeRealtimeMacd(payload: RealtimeMacdResult): RealtimeMacdResult 
   };
 }
 
+function normalizeScanLatest(payload: ScanLatest): ScanLatest {
+  return {
+    ...payload,
+    results: asArray<ScanResult>(payload.results),
+    macd_buy_results: asArray<ScanResult>(payload.macd_buy_results),
+  };
+}
+
 export const api = {
   searchStocks(q: string): Promise<Stock[]> {
     return http
@@ -90,7 +99,7 @@ export const api = {
       .get<ScanLatest>("/scan/latest", {
         params: { limit, trade_date: tradeDate || undefined },
       })
-      .then((r) => r.data);
+      .then((r) => normalizeScanLatest(r.data));
   },
 
   getScanTradeDates(limit = 120): Promise<ScanTradeDates> {

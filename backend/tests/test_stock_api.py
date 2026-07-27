@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base
 from app.deps import get_db
 from app.main import app
-from app.algorithm.engine import DailyInput
+from app.algorithm.engine import DailyInput, MinuteInput
 from app.models import DailyBar, FactorSnapshot, MoneyFlow, Stock
 from app.services import market_data, tushare_client
 
@@ -257,3 +257,84 @@ def test_stock_search_endpoint_supports_name_fuzzy(monkeypatch):
     assert response.status_code == 200
     assert response.json()[0]["name"] == "平安银行"
     assert response.json()[1]["market"] == "主板"
+
+
+def test_realtime_macd_endpoint_uses_latest_minute_bar(monkeypatch):
+    _disable_scan_recovery(monkeypatch)
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    def override_db():
+        with Session(engine) as db:
+            yield db
+
+    with Session(engine) as db:
+        db.add(
+            Stock(
+                code="600000",
+                symbol="600000.SH",
+                name="示例股票",
+                market="主板",
+                metadata_source="tushare_stock_basic",
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(
+        market_data,
+        "recent_minute_inputs",
+        lambda stock, freq, bars, end_date: (
+            MinuteInput(
+                trade_time=datetime(2026, 7, 27, 9, 30),
+                open=10.0,
+                high=10.1,
+                low=9.9,
+                close=10.0,
+                volume=1000.0,
+                amount=10000.0,
+            ),
+            MinuteInput(
+                trade_time=datetime(2026, 7, 27, 9, 45),
+                open=10.2,
+                high=10.3,
+                low=10.1,
+                close=10.25,
+                volume=1500.0,
+                amount=15000.0,
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        tushare_client,
+        "get_realtime_minute_bar",
+        lambda symbol, freq: {
+            "ts_code": symbol,
+            "trade_time": datetime(2026, 7, 27, 9, 45),
+            "open": 10.2,
+            "high": 10.3,
+            "low": 10.1,
+            "close": 10.25,
+            "volume": 1500.0,
+            "amount": 15000.0,
+        },
+    )
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/stocks/600000/realtime-macd", params={"period": "15min"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["code"] == "600000"
+    assert body["period"] == "15min"
+    assert body["realtime_price"] == 10.25
+    assert body["realtime_time"].startswith("2026-07-27T09:45:00")
+    assert body["macd_points"]
+    assert "turning_points" in body

@@ -1,7 +1,6 @@
 """Stock search and single-stock score endpoints."""
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime, time
 import logging
 from zoneinfo import ZoneInfo
@@ -262,10 +261,9 @@ def realtime_macd(
 ) -> schemas.RealtimeMacdOut:
     """Return realtime minute-level MACD + turning points for one stock.
 
-    Strategy: fetch cached forward-adjusted minute bars (stk_mins, rate-limited
-    and reused within the cache window), replace the last (still-forming) bar's
-    close with the realtime price from Sina (no token, no rate limit), then
-    recompute MACD/turning points over the full series.
+    Strategy: fetch cached forward-adjusted historical minute bars, splice in
+    the latest realtime minute bar from Tushare ``rt_min``, then recompute the
+    existing MACD / turning-point algorithm over the merged series.
     """
     if not (code.isdigit() and len(code) == 6):
         raise HTTPException(status_code=400, detail="股票代码必须是6位数字")
@@ -293,21 +291,15 @@ def realtime_macd(
                 detail="该股票暂无分钟K线数据",
             )
 
-        realtime = tushare_client.get_realtime_price(code)
-        # Forward-adjust the realtime price to match the historical series.
-        # Historical bars are scaled by adj/latest_adj; the realtime price is
-        # the latest day's raw price, whose adj == latest_adj, so ratio == 1
-        # and no scaling is needed. Replace the last (forming) bar's close.
-        minute_rows[-1] = replace(minute_rows[-1], close=realtime["price"])
-
+        latest_bar = minute_rows[-1]
         result = detect_minute_turning_points(minute_rows, lam=lam)
         summary = result.open_position_summary
 
         return schemas.RealtimeMacdOut(
             code=stock.code,
             period=period,
-            realtime_price=realtime["price"],
-            realtime_time=realtime["trade_time"] or now,
+            realtime_price=latest_bar.close,
+            realtime_time=latest_bar.trade_time,
             is_market_open=market_open,
             macd_points=[
                 schemas.RealtimeMacdPointOut(
@@ -334,11 +326,15 @@ def realtime_macd(
             ],
             open_position_signal=(
                 schemas.OpenPositionSignalSummaryOut(
-                    trade_date=summary.trade_date,
+                    trade_date=summary.trade_date.date(),
                     active=summary.active,
                     triggered_today=summary.triggered_today,
                     recent_window_days=summary.recent_window_days,
-                    recent_trigger_date=summary.recent_trigger_date,
+                    recent_trigger_date=(
+                        summary.recent_trigger_date.date()
+                        if summary.recent_trigger_date is not None
+                        else None
+                    ),
                 )
                 if summary is not None
                 else None

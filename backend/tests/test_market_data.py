@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -194,3 +194,118 @@ def test_sync_stock_from_tushare_uses_stock_basic_cache(monkeypatch):
 
     assert stock.symbol == "600000.SH"
     assert stock.metadata_source == "tushare_stock_basic"
+
+
+def test_recent_minute_inputs_replaces_last_bar_with_rt_min(monkeypatch):
+    stock = Stock(code="600000", symbol="600000.SH", name="浦发银行", market="主板")
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_minute_history",
+        lambda symbol, freq, start_date, end_date: [
+            {
+                "ts_code": symbol,
+                "trade_time": datetime(2026, 7, 27, 9, 30),
+                "open": 10.0,
+                "high": 10.1,
+                "low": 9.9,
+                "close": 10.0,
+                "volume": 1000.0,
+                "amount": 10000.0,
+            },
+            {
+                "ts_code": symbol,
+                "trade_time": datetime(2026, 7, 27, 9, 45),
+                "open": 10.1,
+                "high": 10.2,
+                "low": 10.0,
+                "close": 10.1,
+                "volume": 1100.0,
+                "amount": 11000.0,
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_realtime_minute_bar",
+        lambda symbol, freq: {
+            "ts_code": symbol,
+            "trade_time": datetime(2026, 7, 27, 9, 45),
+            "open": 10.2,
+            "high": 10.3,
+            "low": 10.1,
+            "close": 10.25,
+            "volume": 1500.0,
+            "amount": 15000.0,
+        },
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_adj_factor_history",
+        lambda symbol, start_date, end_date: [
+            {"ts_code": symbol, "trade_date": date(2026, 7, 27), "adj_factor": 1.0}
+        ],
+    )
+
+    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=10, end_date=date(2026, 7, 27))
+
+    assert len(rows) == 2
+    assert rows[-1].trade_time == datetime(2026, 7, 27, 9, 45)
+    assert rows[-1].close == 10.25
+    assert rows[-1].amount == 15000.0
+
+
+def test_recent_minute_inputs_appends_new_rt_min_bar(monkeypatch):
+    stock = Stock(code="600000", symbol="600000.SH", name="浦发银行", market="主板")
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_minute_history",
+        lambda symbol, freq, start_date, end_date: [
+            {
+                "ts_code": symbol,
+                "trade_time": datetime(2026, 7, 27, 9, 30),
+                "open": 10.0,
+                "high": 10.1,
+                "low": 9.9,
+                "close": 10.0,
+                "volume": 1000.0,
+                "amount": 10000.0,
+            },
+            {
+                "ts_code": symbol,
+                "trade_time": datetime(2026, 7, 27, 9, 45),
+                "open": 10.1,
+                "high": 10.2,
+                "low": 10.0,
+                "close": 10.1,
+                "volume": 1100.0,
+                "amount": 11000.0,
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_realtime_minute_bar",
+        lambda symbol, freq: {
+            "ts_code": symbol,
+            "trade_time": datetime(2026, 7, 27, 10, 0),
+            "open": 10.2,
+            "high": 10.4,
+            "low": 10.2,
+            "close": 10.35,
+            "volume": 1600.0,
+            "amount": 16000.0,
+        },
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_adj_factor_history",
+        lambda symbol, start_date, end_date: [
+            {"ts_code": symbol, "trade_date": date(2026, 7, 27), "adj_factor": 1.0}
+        ],
+    )
+
+    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=10, end_date=date(2026, 7, 27))
+
+    assert len(rows) == 3
+    assert rows[-1].trade_time == datetime(2026, 7, 27, 10, 0)
+    assert rows[-1].close == 10.35

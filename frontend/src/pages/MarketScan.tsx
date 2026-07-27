@@ -207,6 +207,8 @@ export default function MarketScan() {
             success_count: activeRun?.id === result.run_id ? activeRun.success_count : 0,
             excluded_count: activeRun?.id === result.run_id ? activeRun.excluded_count : 0,
             failed_count: activeRun?.id === result.run_id ? activeRun.failed_count : 0,
+            macd_buy_triggered_count: activeRun?.id === result.run_id ? activeRun.macd_buy_triggered_count : 0,
+            macd_buy_active_count: activeRun?.id === result.run_id ? activeRun.macd_buy_active_count : 0,
             zero_effective: activeRun?.id === result.run_id ? activeRun.zero_effective : false,
             started_at:
               activeRun?.id === result.run_id
@@ -383,6 +385,14 @@ export default function MarketScan() {
               : "--"
           }
         />
+        <Metric
+          label="MACD买入触发"
+          value={visibleRun ? String(visibleRun.macd_buy_triggered_count) : "--"}
+        />
+        <Metric
+          label="MACD多头激活"
+          value={visibleRun ? String(visibleRun.macd_buy_active_count) : "--"}
+        />
       </section>
 
       <section className="panel scan-panel">
@@ -422,6 +432,57 @@ export default function MarketScan() {
               <tbody>
                 {data.results.map((row, index) => (
                   <tr key={row.code}>
+                    <td className="rank-cell">{index + 1}</td>
+                    <td>
+                      <strong>{row.name || row.code}</strong>
+                      <span className="stock-code">{row.code}</span>
+                    </td>
+                    <td>{row.market}</td>
+                    <td>
+                      <ScoreBadge score={row.score} grade={row.grade} />
+                    </td>
+                    <td>{row.trend_score.toFixed(2)}</td>
+                    <td>{row.momentum_score.toFixed(2)}</td>
+                    <td>{row.slope.toFixed(6)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel scan-panel">
+        <div className="scan-panel-head">
+          <div>
+            <h2>最近一日 MACD 买入触发</h2>
+            <p className="muted">
+              使用日线 MACD 开仓信号，统计扫描交易日首次触发的股票
+            </p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">正在加载 MACD 买入触发结果</div>
+        ) : !data?.macd_buy_results.length ? (
+          <div className="empty-state">该交易日无新增 MACD 买入触发股票</div>
+        ) : (
+          <div className="table-scroll">
+            <table className="scan-table">
+              <thead>
+                <tr>
+                  <th>排名</th>
+                  <th>股票</th>
+                  <th>市场</th>
+                  <th>评分</th>
+                  <th>T</th>
+                  <th>K</th>
+                  <th>S</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.macd_buy_results.map((row, index) => (
+                  <tr key={`macd-${row.code}`}>
                     <td className="rank-cell">{index + 1}</td>
                     <td>
                       <strong>{row.name || row.code}</strong>

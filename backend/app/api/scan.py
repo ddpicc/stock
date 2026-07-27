@@ -120,14 +120,17 @@ def latest_scan(
                 fallback_applied=False,
                 run=None,
                 results=[],
+                macd_buy_results=[],
             )
         rows = scanner.top_results(db, run.id, limit)
+        macd_rows = scanner.macd_buy_results(db, run.id, limit)
         return schemas.ScanLatestOut(
             requested_trade_date=target_date,
             resolved_trade_date=run.trade_date,
             fallback_applied=fallback_applied,
             run=schemas.ScanRunOut.model_validate(run),
             results=[_result_out(row) for row in rows],
+            macd_buy_results=[_result_out(row) for row in macd_rows],
         )
     except SQLAlchemyError as exc:
         _raise_db_unavailable("latest market scan query", exc)
@@ -225,6 +228,9 @@ def _result_out(row: ScanResult) -> schemas.ScanResultOut:
         slope=float(row.slope or 0),
         trade_date=row.trade_date,
         algorithm_version=row.algorithm_version,
+        macd_buy_triggered_today=row.macd_buy_triggered_today,
+        macd_buy_active=row.macd_buy_active,
+        macd_buy_recent_trigger_date=row.macd_buy_recent_trigger_date,
     )
 
 

@@ -11,6 +11,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.algorithm.engine import DailyInput, ScoringInput
+from app.algorithm.turning_points import detect_daily_turning_points
 from app.config import settings
 from app.models import ScanResult, ScanRun, Stock
 from app.services import factor, market_data, tushare_client
@@ -75,6 +76,20 @@ def top_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
             ScanResult.run_id == run_id,
             ScanResult.status == "scored",
             ScanResult.score.isnot(None),
+        )
+        .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
+        .limit(limit)
+        .all()
+    )
+
+
+def macd_buy_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
+    return (
+        db.query(ScanResult)
+        .filter(
+            ScanResult.run_id == run_id,
+            ScanResult.status == "scored",
+            ScanResult.macd_buy_triggered_today.is_(True),
         )
         .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
         .limit(limit)
@@ -213,6 +228,8 @@ def start_scan(
     run.success_count = 0
     run.excluded_count = 0
     run.failed_count = 0
+    run.macd_buy_triggered_count = 0
+    run.macd_buy_active_count = 0
     if existing is None:
         db.add(run)
     else:
@@ -250,6 +267,8 @@ def execute_scan(
             db.refresh(run)
             db.rollback()
         bundles = _build_scan_inputs(trade_dates)
+        if db.bind is not None and db.bind.dialect.name != "sqlite":
+            db.invalidate()
         run = get_run(db, run_id)
         if run is None:
             raise ValueError(f"扫描任务不存在: {run_id}")
@@ -262,6 +281,8 @@ def execute_scan(
         run.success_count = 0
         run.excluded_count = 0
         run.failed_count = 0
+        run.macd_buy_triggered_count = 0
+        run.macd_buy_active_count = 0
         run.zero_effective = False
         db.commit()
         db.refresh(run)
@@ -300,6 +321,10 @@ def execute_scan(
                     run.watch_count += 1
                 else:
                     run.weak_count += 1
+                if scored.scan_result.macd_buy_triggered_today:
+                    run.macd_buy_triggered_count += 1
+                if scored.scan_result.macd_buy_active:
+                    run.macd_buy_active_count += 1
             elif scored.scan_result.status == "excluded":
                 run.excluded_count += 1
             elif scored.scan_result.status == "failed":
@@ -435,6 +460,9 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
             )
         )
         status = "excluded" if result.exclusion_reason else "scored"
+        macd_summary = None
+        if status == "scored":
+            macd_summary = detect_daily_turning_points(bundle.rows).open_position_summary
         return ScoredBundle(
             scan_result=ScanResult(
                 **base,
@@ -444,6 +472,13 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
                 trend_score=result.trend_score,
                 momentum_score=result.momentum_score,
                 slope=result.slope,
+                macd_buy_triggered_today=(
+                    bool(macd_summary.triggered_today) if macd_summary else False
+                ),
+                macd_buy_active=bool(macd_summary.active) if macd_summary else False,
+                macd_buy_recent_trigger_date=(
+                    macd_summary.recent_trigger_date if macd_summary else None
+                ),
                 exclusion_reason=result.exclusion_reason,
                 factors=result.factors,
             ),

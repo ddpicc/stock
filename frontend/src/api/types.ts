@@ -148,6 +148,8 @@ export interface ScanRun {
   success_count: number;
   excluded_count: number;
   failed_count: number;
+  macd_buy_triggered_count: number;
+  macd_buy_active_count: number;
   /** 跑完但无有效评分（success_count==0，如数据未对齐），查看时应提示而非展示空结果 */
   zero_effective: boolean;
   started_at: string;
@@ -166,6 +168,9 @@ export interface ScanResult {
   slope: number;
   trade_date: string;
   algorithm_version: string;
+  macd_buy_triggered_today: boolean;
+  macd_buy_active: boolean;
+  macd_buy_recent_trigger_date: string | null;
 }
 
 export interface ScanLatest {
@@ -174,6 +179,7 @@ export interface ScanLatest {
   fallback_applied: boolean;
   run: ScanRun | null;
   results: ScanResult[];
+  macd_buy_results: ScanResult[];
 }
 
 export interface ScanTrigger {

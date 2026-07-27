@@ -261,6 +261,8 @@ def test_latest_scan_returns_top_results(monkeypatch):
             status="done",
             total=2,
             success_count=2,
+            macd_buy_triggered_count=1,
+            macd_buy_active_count=1,
         )
         db.add(run)
         db.flush()
@@ -279,6 +281,8 @@ def test_latest_scan_returns_top_results(monkeypatch):
                     trend_score=60,
                     momentum_score=70,
                     slope=0.1,
+                    macd_buy_triggered_today=False,
+                    macd_buy_active=False,
                 ),
                 ScanResult(
                     run_id=run.id,
@@ -293,6 +297,9 @@ def test_latest_scan_returns_top_results(monkeypatch):
                     trend_score=80,
                     momentum_score=90,
                     slope=0.2,
+                    macd_buy_triggered_today=True,
+                    macd_buy_active=True,
+                    macd_buy_recent_trigger_date=date(2026, 6, 25),
                 ),
             ]
         )
@@ -311,7 +318,10 @@ def test_latest_scan_returns_top_results(monkeypatch):
     assert body["resolved_trade_date"] == "2026-06-25"
     assert body["fallback_applied"] is False
     assert body["run"]["trade_date"] == "2026-06-25"
+    assert body["run"]["macd_buy_triggered_count"] == 1
+    assert body["run"]["macd_buy_active_count"] == 1
     assert [item["code"] for item in body["results"]] == ["600519", "000001"]
+    assert [item["code"] for item in body["macd_buy_results"]] == ["600519"]
 
 
 def test_latest_scan_can_filter_by_trade_date(monkeypatch):
@@ -378,6 +388,8 @@ def test_latest_scan_can_filter_by_trade_date(monkeypatch):
 def test_latest_scan_falls_back_to_nearest_completed_run_for_non_trade_date(
     monkeypatch,
 ):
+    monkeypatch.setattr("app.api.scan.recover_unfinished_scan_runs", lambda: None)
+
     def fake_is_trade_date(target):
         return False
 
@@ -396,6 +408,9 @@ def test_latest_scan_falls_back_to_nearest_completed_run_for_non_trade_date(
         success_count=1,
         excluded_count=0,
         failed_count=0,
+        macd_buy_triggered_count=0,
+        macd_buy_active_count=0,
+        zero_effective=False,
         started_at=datetime(2026, 6, 27, 15, 0, tzinfo=timezone.utc),
         finished_at=datetime(2026, 6, 27, 15, 5, tzinfo=timezone.utc),
     )
@@ -413,6 +428,7 @@ def test_latest_scan_falls_back_to_nearest_completed_run_for_non_trade_date(
         fake_latest_completed_run_on_or_before,
     )
     monkeypatch.setattr("app.api.scan.scanner.top_results", lambda db, run_id, limit: [])
+    monkeypatch.setattr("app.api.scan.scanner.macd_buy_results", lambda db, run_id, limit: [])
 
     with TestClient(app) as client:
         response = client.get(

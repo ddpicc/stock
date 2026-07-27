@@ -392,6 +392,14 @@ SUPPORTED_MINUTE_FREQS = ("5min", "15min", "30min", "60min")
 # freq) window is reused within realtime_macd_cache_seconds.
 _minute_kline_cache: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
 
+_RT_MIN_FREQ_MAP = {
+    "1min": "1MIN",
+    "5min": "5MIN",
+    "15min": "15MIN",
+    "30min": "30MIN",
+    "60min": "60MIN",
+}
+
 
 def _parse_trade_datetime(value: Any) -> datetime | None:
     """Parse tushare stk_mins trade_time (``YYYY-MM-DD HH:MM:SS``) into datetime."""
@@ -413,11 +421,13 @@ def _parse_trade_datetime(value: Any) -> datetime | None:
         return None
 
 
-def _normalize_minute_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Normalize stk_mins rows to a stable schema with a ``trade_time`` datetime."""
+def _normalize_minute_rows(
+    records: list[dict[str, Any]], *, time_field: str = "trade_time"
+) -> list[dict[str, Any]]:
+    """Normalize minute-bar rows to a stable schema with a ``trade_time`` datetime."""
     rows: list[dict[str, Any]] = []
     for raw in records:
-        trade_time = _parse_trade_datetime(raw.get("trade_time"))
+        trade_time = _parse_trade_datetime(raw.get(time_field))
         ts_code = str(raw.get("ts_code") or "").strip().upper()
         close = _to_float(raw.get("close"))
         if trade_time is None or not ts_code or close is None:
@@ -430,7 +440,7 @@ def _normalize_minute_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]
                 "high": float(raw.get("high") or 0),
                 "low": float(raw.get("low") or 0),
                 "close": float(close),
-                "volume": float(raw.get("vol") or 0),
+                "volume": float(raw.get("vol") or raw.get("volume") or 0),
                 "amount": float(raw.get("amount") or 0),
             }
         )
@@ -444,11 +454,11 @@ def get_minute_history(
     """Return normalized minute K-lines for one stock over a date range.
 
     ``freq`` must be one of ``SUPPORTED_MINUTE_FREQS`` (lowercase). Results are
-    cached per ``(ts_code, freq)`` for ``realtime_macd_cache_seconds``. Ordinary
-    tushare accounts are rate-limited to ~1 stk_mins call/hour, so on a refresh
-    failure we fall back to the previous cached window (stale-but-usable) rather
-    than failing the whole request — the realtime price still updates the last
-    bar each poll. A cold cache with no fallback still raises.
+    cached per ``(ts_code, freq)`` for ``realtime_macd_cache_seconds``. We first
+    try historical minute bars from ``stk_mins``; if that refresh fails and we
+    have a cached window, we keep serving the stale cache. On a cold cache, we
+    fall back to ``rt_min`` for the current minute bar so realtime MACD can still
+    update its tail bar during trading hours.
     """
     if freq not in SUPPORTED_MINUTE_FREQS:
         raise ValueError(f"不支持的分钟周期: {freq}")
@@ -465,28 +475,61 @@ def get_minute_history(
         frame = _get_pro().stk_mins(
             ts_code=ts_code,
             freq=freq,
-            start_date=start_date.strftime("%Y%m%d"),
-            end_date=end_date.strftime("%Y%m%d"),
+            start_date=start_date.strftime("%Y%m%d %H:%M:%S"),
+            end_date=(datetime.combine(end_date, datetime.max.time())).strftime(
+                "%Y%m%d %H:%M:%S"
+            ),
             fields="ts_code,trade_time,open,high,low,close,vol,amount",
         )
+        required = {"ts_code", "trade_time", "close"}
+        if frame is None or not required.issubset(frame.columns):
+            raise DataSourceError("Tushare 分钟K线缺少必要字段")
+        rows = _normalize_minute_rows(frame.to_dict(orient="records"))
+        _minute_kline_cache[cache_key] = (now, rows)
+        return rows
     except Exception as exc:  # noqa: BLE001
-        # Rate limit or transient failure: serve stale cache if we have one.
         if cached:
             logger.warning(
                 "stk_mins refresh failed (%s); serving stale minute cache for %s %s",
-                exc, ts_code, freq,
+                exc,
+                ts_code,
+                freq,
             )
             return cached[1]
-        raise DataSourceError("Tushare 分钟K线拉取超时或失败，请重试") from exc
-    required = {"ts_code", "trade_time", "close"}
+        logger.warning(
+            "stk_mins cold refresh failed (%s); falling back to rt_min for %s %s",
+            exc,
+            ts_code,
+            freq,
+        )
+        try:
+            row = get_realtime_minute_bar(ts_code, freq)
+        except Exception as rt_exc:  # noqa: BLE001
+            raise DataSourceError("Tushare 分钟K线拉取超时或失败，请重试") from rt_exc
+        rows = [row] if row else []
+        _minute_kline_cache[cache_key] = (now, rows)
+        return rows
+
+
+def get_realtime_minute_bar(ts_code: str, freq: str) -> dict[str, Any]:
+    """Return the latest realtime minute bar from Tushare ``rt_min``.
+
+    The row is normalized to the same schema as ``get_minute_history`` so the
+    existing minute-MACD pipeline can reuse it directly.
+    """
+    if freq not in _RT_MIN_FREQ_MAP:
+        raise ValueError(f"不支持的分钟周期: {freq}")
+    frame = _get_pro().rt_min(
+        ts_code=to_ts_code(ts_code),
+        freq=_RT_MIN_FREQ_MAP[freq],
+    )
+    required = {"ts_code", "time", "close"}
     if frame is None or not required.issubset(frame.columns):
-        if cached:
-            logger.warning("stk_mins returned empty/invalid; serving stale cache")
-            return cached[1]
-        raise DataSourceError("Tushare 分钟K线缺少必要字段")
-    rows = _normalize_minute_rows(frame.to_dict(orient="records"))
-    _minute_kline_cache[cache_key] = (now, rows)
-    return rows
+        raise DataSourceError("Tushare 实时分钟K线缺少必要字段")
+    rows = _normalize_minute_rows(frame.to_dict(orient="records"), time_field="time")
+    if not rows:
+        raise DataSourceError("Tushare 实时分钟K线返回为空")
+    return rows[-1]
 
 
 def get_realtime_price(code: str) -> dict[str, Any]:

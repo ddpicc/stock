@@ -300,16 +300,26 @@ def recent_minute_inputs(
 ) -> tuple[MinuteInput, ...]:
     """Return forward-adjusted minute bars for one stock.
 
-    Pulls stk_mins plus the daily adj-factor table, forward-adjusts OHLC by
-    ``adj / latest_adj`` (volume/amount untouched), and trims to the last
-    ``bars`` rows. The minute K cache in tushare_client deduplicates the
-    network call within the rate-limit window.
+    Uses cached historical minute bars as the MACD backbone, then splices in the
+    latest realtime minute bar from ``rt_min`` so the tail bar updates during
+    market hours without changing the downstream MACD / turning-point algorithm.
     """
     if freq not in tushare_client.SUPPORTED_MINUTE_FREQS:
         raise ValueError(f"不支持的分钟周期: {freq}")
     end_date = end_date or date.today()
     start_date = end_date - timedelta(days=_minute_lookback_calendar_days(freq, bars))
-    raw_rows = tushare_client.get_minute_history(stock.symbol, freq, start_date, end_date)
+    raw_rows = list(
+        tushare_client.get_minute_history(stock.symbol, freq, start_date, end_date)
+    )
+    try:
+        realtime_row = tushare_client.get_realtime_minute_bar(stock.symbol, freq)
+    except DataSourceError:
+        realtime_row = None
+    if realtime_row is not None:
+        if raw_rows and raw_rows[-1]["trade_time"] == realtime_row["trade_time"]:
+            raw_rows[-1] = realtime_row
+        else:
+            raw_rows.append(realtime_row)
     if not raw_rows:
         return tuple()
 
@@ -340,4 +350,11 @@ def recent_minute_inputs(
                 amount=raw["amount"],
             )
         )
-    return tuple(minute_inputs[-bars:])
+    minute_inputs.sort(key=lambda row: row.trade_time)
+    deduped: list[MinuteInput] = []
+    for row in minute_inputs:
+        if deduped and deduped[-1].trade_time == row.trade_time:
+            deduped[-1] = row
+        else:
+            deduped.append(row)
+    return tuple(deduped[-bars:])

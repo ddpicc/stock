@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine
@@ -356,6 +357,44 @@ def test_score_bundle_excludes_when_target_trade_date_is_not_aligned():
     assert scored.factor_result is None
 
 
+def test_score_bundle_records_macd_buy_signal_fields(monkeypatch):
+    run = ScanRun(
+        id=1,
+        trade_date=date(2026, 6, 25),
+        algorithm_version="100002-v1",
+    )
+    bundle = scanner.ScanInputBundle(
+        stock={
+            "code": "600000",
+            "ts_code": "600000.SH",
+            "name": "浦发银行",
+            "market": "主板",
+            "list_date": "19991110",
+        },
+        rows=_rows_ending_at(date(2026, 6, 25), 80),
+    )
+    monkeypatch.setattr(
+        scanner,
+        "detect_daily_turning_points",
+        lambda rows: SimpleNamespace(
+            open_position_summary=SimpleNamespace(
+                trade_date=date(2026, 6, 25),
+                active=True,
+                triggered_today=True,
+                recent_window_days=5,
+                recent_trigger_date=date(2026, 6, 25),
+            )
+        ),
+    )
+
+    scored = scanner._score_bundle(run, bundle)
+
+    assert scored.scan_result.status == "scored"
+    assert scored.scan_result.macd_buy_triggered_today is True
+    assert scored.scan_result.macd_buy_active is True
+    assert scored.scan_result.macd_buy_recent_trigger_date == date(2026, 6, 25)
+
+
 def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -381,6 +420,8 @@ def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
     assert run.status == "done"
     assert len(results) == 1
     assert results[0].status == "scored"
+    assert isinstance(results[0].macd_buy_triggered_today, bool)
+    assert isinstance(results[0].macd_buy_active, bool)
     assert len(snapshots) == 1
     assert snapshots[0].stock_code == "600000"
     assert snapshots[0].market_source == "tushare_daily_adj_factor"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 import sys
 
@@ -168,3 +168,33 @@ def test_get_stock_basic_by_code_reads_cached_rows(monkeypatch):
 
     assert row is not None
     assert row["name"] == "浦发银行"
+
+
+def test_get_realtime_minute_bar_normalizes_rt_min_rows(monkeypatch):
+    frame = pd.DataFrame(
+        [
+            {
+                "ts_code": "600000.SH",
+                "freq": "15MIN",
+                "time": "2026-07-27 10:15:00",
+                "open": 9.01,
+                "close": 9.03,
+                "high": 9.04,
+                "low": 8.99,
+                "vol": 4061200.0,
+                "amount": 36620935.0,
+            }
+        ]
+    )
+    fake_pro = SimpleNamespace(rt_min=lambda **kwargs: frame)
+    fake = SimpleNamespace(pro_api=lambda token: fake_pro)
+    monkeypatch.setitem(sys.modules, "tushare", fake)
+    monkeypatch.setattr(tushare_client.settings, "tushare_token", "token")
+
+    row = tushare_client.get_realtime_minute_bar("600000.SH", "15min")
+
+    assert row["ts_code"] == "600000.SH"
+    assert row["trade_time"] == datetime(2026, 7, 27, 10, 15)
+    assert row["close"] == 9.03
+    assert row["volume"] == 4061200.0
+    assert row["amount"] == 36620935.0

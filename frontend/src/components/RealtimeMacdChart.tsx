@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, errMsg } from "../api/client";
 import type { RealtimeMacdPeriod, RealtimeMacdResult } from "../api/types";
 
-// 实时 MACD 轮询间隔。stk_mins 历史柱每小时才刷新（tushare 限频），但末根柱状图
-// 随新浪实时价更新，所以保持较短轮询让末根跳动。
+// 实时 MACD 轮询间隔。历史分钟序列作为底座，盘中最新分钟柱由 Tushare rt_min
+// 持续刷新，所以保持较短轮询让末根分钟柱与 MACD 同步更新。
 const POLL_MS = 8000;
 
 const UP_COLOR = "#dc2626";
@@ -48,7 +48,7 @@ export default function RealtimeMacdChart({ code }: { code: string }) {
         .finally(() => {
           if (cancelled) return;
           setLoading(false);
-          // 盘外不轮询（实时价不变，历史柱每小时才更新），避免无意义请求。
+          // 盘外不轮询（分钟柱不再推进），避免无意义请求。
           if (data && !data.is_market_open) return;
           timeoutId = window.setTimeout(poll, POLL_MS);
         });
@@ -135,7 +135,7 @@ export default function RealtimeMacdChart({ code }: { code: string }) {
           )}
           {!data.is_market_open && (
             <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>
-              已收盘，每 {PERIOD_LABEL[period]} 落定一次；交易时段内末根柱状图随实时价更新。
+              已收盘，每 {PERIOD_LABEL[period]} 落定一次；交易时段内末根分钟柱会随实时分钟数据更新。
             </div>
           )}
         </>
