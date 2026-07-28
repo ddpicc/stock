@@ -10,7 +10,7 @@ export default function App() {
           <span className="brand-mark" aria-hidden="true">
             Q
           </span>
-          量化选股
+          奔跑牛选股
         </span>
         <nav>
           <NavLink

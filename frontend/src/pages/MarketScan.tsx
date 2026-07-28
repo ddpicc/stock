@@ -1,9 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
-import type { ScanLatest, ScanRun, ScanRunStatus } from "../api/types";
+import type {
+  ScanLatest,
+  ScanRestoreSnapshot,
+  ScanResult,
+  ScanReturnState,
+  ScanRun,
+  ScanRunStatus,
+} from "../api/types";
 import ScoreBadge from "../components/ScoreBadge";
 
 const ACTIVE_RUN_STORAGE_KEY = "stock.scan.activeRun";
+const RESTORE_SNAPSHOT_STORAGE_KEY = "stock.scan.returnContext";
 const POLL_MS = 5000;
 
 function isActiveScanStatus(status: ScanRunStatus): boolean {
@@ -27,17 +36,37 @@ function readSavedRunId(): number | null {
   return runId;
 }
 
+function readSavedSnapshot(): ScanRestoreSnapshot | null {
+  const saved = window.sessionStorage.getItem(RESTORE_SNAPSHOT_STORAGE_KEY);
+  if (!saved) return null;
+  try {
+    return JSON.parse(saved) as ScanRestoreSnapshot;
+  } catch {
+    window.sessionStorage.removeItem(RESTORE_SNAPSHOT_STORAGE_KEY);
+    return null;
+  }
+}
+
+function sameDate(left: string, right: string): boolean {
+  return left.trim() !== "" && left === right;
+}
+
 export default function MarketScan() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [data, setData] = useState<ScanLatest | null>(null);
   const [loading, setLoading] = useState(true);
   const [tradeDatesLoading, setTradeDatesLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
+  const [selectedDate, setSelectedDate] = useState(searchParams.get("date") ?? "");
   const [tradeDates, setTradeDates] = useState<string[]>([]);
   const [activeRunId, setActiveRunId] = useState<number | null>(null);
   const [activeRun, setActiveRun] = useState<ScanRun | null>(null);
+  const restoredScrollYRef = useRef<number | null>(null);
+  const restoreState = (location.state as ScanReturnState | null)?.scanContext ?? null;
 
   function rememberActiveRun(runId: number) {
     window.localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, String(runId));
@@ -63,17 +92,71 @@ export default function MarketScan() {
     setRunning(false);
   }
 
-  function load(tradeDate?: string) {
-    setLoading(true);
+  function rememberSnapshot(snapshot: ScanRestoreSnapshot) {
+    window.sessionStorage.setItem(
+      RESTORE_SNAPSHOT_STORAGE_KEY,
+      JSON.stringify(snapshot),
+    );
+  }
+
+  function snapshotForDate(
+    scanDate: string,
+    nextData: ScanLatest | null = data,
+  ): ScanRestoreSnapshot {
+    return {
+      selectedDate: scanDate,
+      data: nextData,
+      activeRunId,
+      activeRun,
+      message,
+      scrollY: window.scrollY,
+    };
+  }
+
+  function hydrateSnapshot(snapshot: ScanRestoreSnapshot) {
+    setData(snapshot.data);
+    setSelectedDate(snapshot.selectedDate);
+    setActiveRun(snapshot.activeRun);
+    setActiveRunId(snapshot.activeRunId);
+    setRunning(snapshot.activeRun ? isActiveScanStatus(snapshot.activeRun.status) : false);
+    setMessage(snapshot.message);
+    setError("");
+    setLoading(false);
+    restoredScrollYRef.current = snapshot.scrollY;
+  }
+
+  function load(tradeDate?: string, options: { silent?: boolean } = {}) {
+    if (!options.silent) {
+      setLoading(true);
+    }
     setError("");
     return api
       .getLatestScan(20, tradeDate)
       .then((payload) => {
+        const payloadDate = payload.resolved_trade_date ?? payload.run?.trade_date;
         setData(payload);
+        if (payloadDate && (!tradeDate || payload.fallback_applied)) {
+          setSelectedDate(payloadDate);
+        }
+        rememberSnapshot(snapshotForDate(payloadDate ?? tradeDate ?? selectedDate, payload));
         return payload;
       })
       .catch((e) => setError(errMsg(e)))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!options.silent) {
+          setLoading(false);
+        }
+      });
+  }
+
+  function updateDateSearchParam(tradeDate: string, replace = false) {
+    const next = new URLSearchParams(searchParams);
+    if (tradeDate) {
+      next.set("date", tradeDate);
+    } else {
+      next.delete("date");
+    }
+    setSearchParams(next, { replace });
   }
 
   function loadTradeDates() {
@@ -85,7 +168,11 @@ export default function MarketScan() {
         setTradeDates(dates);
         setSelectedDate((current) => {
           if (current && dates.includes(current)) return current;
-          return dates[0] || current;
+          const nextDate = dates[0] || current;
+          if (nextDate) {
+            updateDateSearchParam(nextDate, true);
+          }
+          return nextDate;
         });
       })
       .catch((e) => setError(errMsg(e)))
@@ -120,8 +207,48 @@ export default function MarketScan() {
   }
 
   useEffect(() => {
-    void Promise.all([loadTradeDates(), load(), restoreActiveRun()]);
+    const queryDate = searchParams.get("date") ?? "";
+    const savedSnapshot = readSavedSnapshot();
+    const snapshot =
+      restoreState && (!queryDate || sameDate(restoreState.selectedDate, queryDate))
+        ? restoreState
+        : savedSnapshot && (!queryDate || sameDate(savedSnapshot.selectedDate, queryDate))
+          ? savedSnapshot
+          : null;
+
+    if (snapshot) {
+      hydrateSnapshot(snapshot);
+    }
+
+    const initialDate = snapshot?.selectedDate || queryDate || undefined;
+    void Promise.all([
+      loadTradeDates(),
+      load(initialDate, { silent: Boolean(snapshot) }),
+      restoreActiveRun(),
+    ]);
   }, []);
+
+  useEffect(() => {
+    if (restoredScrollYRef.current === null) return;
+    const scrollY = restoredScrollYRef.current;
+    restoredScrollYRef.current = null;
+    window.setTimeout(() => window.scrollTo({ top: scrollY, behavior: "auto" }), 0);
+  }, [data]);
+
+  useEffect(() => {
+    const queryDate = searchParams.get("date") ?? "";
+    if (queryDate && queryDate !== selectedDate) {
+      setSelectedDate(queryDate);
+    }
+  }, [searchParams, selectedDate]);
+
+  useEffect(() => {
+    if (!selectedDate) return;
+    const queryDate = searchParams.get("date") ?? "";
+    if (queryDate !== selectedDate) {
+      updateDateSearchParam(selectedDate, queryDate === "");
+    }
+  }, [searchParams, selectedDate]);
 
   useEffect(() => {
     if (!activeRunId) return;
@@ -247,6 +374,26 @@ export default function MarketScan() {
       .catch((e) => {
         setError(errMsg(e));
       });
+  }
+
+  function openStock(row: ScanResult) {
+    const scanDate = row.trade_date || selectedDate;
+    if (!scanDate) return;
+    const scanContext = snapshotForDate(scanDate);
+    rememberSnapshot(scanContext);
+    navigate(
+      `/?code=${encodeURIComponent(row.code)}&from=scan&scanDate=${encodeURIComponent(scanDate)}`,
+      { state: { scanContext } },
+    );
+  }
+
+  function onStockRowKeyDown(
+    event: React.KeyboardEvent<HTMLTableRowElement>,
+    row: ScanResult,
+  ) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openStock(row);
   }
 
   const run = data?.run ?? null;
@@ -431,10 +578,17 @@ export default function MarketScan() {
               </thead>
               <tbody>
                 {data.results.map((row, index) => (
-                  <tr key={row.code}>
+                  <tr
+                    key={row.code}
+                    className="scan-row-link"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => openStock(row)}
+                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
+                  >
                     <td className="rank-cell">{index + 1}</td>
                     <td>
-                      <strong>{row.name || row.code}</strong>
+                      <strong className="scan-row-title">{row.name || row.code}</strong>
                       <span className="stock-code">{row.code}</span>
                     </td>
                     <td>{row.market}</td>
@@ -482,10 +636,75 @@ export default function MarketScan() {
               </thead>
               <tbody>
                 {data.macd_buy_results.map((row, index) => (
-                  <tr key={`macd-${row.code}`}>
+                  <tr
+                    key={`macd-${row.code}`}
+                    className="scan-row-link"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => openStock(row)}
+                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
+                  >
                     <td className="rank-cell">{index + 1}</td>
                     <td>
-                      <strong>{row.name || row.code}</strong>
+                      <strong className="scan-row-title">{row.name || row.code}</strong>
+                      <span className="stock-code">{row.code}</span>
+                    </td>
+                    <td>{row.market}</td>
+                    <td>
+                      <ScoreBadge score={row.score} grade={row.grade} />
+                    </td>
+                    <td>{row.trend_score.toFixed(2)}</td>
+                    <td>{row.momentum_score.toFixed(2)}</td>
+                    <td>{row.slope.toFixed(6)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel scan-panel">
+        <div className="scan-panel-head">
+          <div>
+            <h2>MACD 多头激活</h2>
+            <p className="muted">
+              使用日线 MACD 开仓信号，展示扫描交易日处于多头激活状态的股票
+            </p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">正在加载 MACD 多头激活结果</div>
+        ) : !data?.macd_buy_active_results.length ? (
+          <div className="empty-state">该交易日无 MACD 多头激活股票</div>
+        ) : (
+          <div className="table-scroll">
+            <table className="scan-table">
+              <thead>
+                <tr>
+                  <th>排名</th>
+                  <th>股票</th>
+                  <th>市场</th>
+                  <th>评分</th>
+                  <th>T</th>
+                  <th>K</th>
+                  <th>S</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.macd_buy_active_results.map((row, index) => (
+                  <tr
+                    key={`macd-active-${row.code}`}
+                    className="scan-row-link"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => openStock(row)}
+                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
+                  >
+                    <td className="rank-cell">{index + 1}</td>
+                    <td>
+                      <strong className="scan-row-title">{row.name || row.code}</strong>
                       <span className="stock-code">{row.code}</span>
                     </td>
                     <td>{row.market}</td>

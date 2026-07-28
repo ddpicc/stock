@@ -208,6 +208,7 @@ class ScanLatestOut(BaseModel):
     run: ScanRunOut | None
     results: list[ScanResultOut]
     macd_buy_results: list[ScanResultOut] = []
+    macd_buy_active_results: list[ScanResultOut] = []
 
 
 class ScanTradeDatesOut(BaseModel):

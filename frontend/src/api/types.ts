@@ -180,6 +180,20 @@ export interface ScanLatest {
   run: ScanRun | null;
   results: ScanResult[];
   macd_buy_results: ScanResult[];
+  macd_buy_active_results: ScanResult[];
+}
+
+export interface ScanRestoreSnapshot {
+  selectedDate: string;
+  data: ScanLatest | null;
+  activeRunId: number | null;
+  activeRun: ScanRun | null;
+  message: string;
+  scrollY: number;
+}
+
+export interface ScanReturnState {
+  scanContext?: ScanRestoreSnapshot;
 }
 
 export interface ScanTrigger {

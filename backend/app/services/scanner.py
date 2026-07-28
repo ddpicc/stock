@@ -97,6 +97,20 @@ def macd_buy_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
     )
 
 
+def macd_buy_active_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
+    return (
+        db.query(ScanResult)
+        .filter(
+            ScanResult.run_id == run_id,
+            ScanResult.status == "scored",
+            ScanResult.macd_buy_active.is_(True),
+        )
+        .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
+        .limit(limit)
+        .all()
+    )
+
+
 def recent_runs(db: Session, limit: int = 20) -> list[ScanRun]:
     return (
         db.query(ScanRun)

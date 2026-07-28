@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
 import type {
   OpenPositionSignalSummary,
   ScoreResult,
+  ScanReturnState,
   Stock,
 } from "../api/types";
 import KLineChart, { ScoreTrendKLine } from "../components/KLineChart";
@@ -19,6 +20,12 @@ export default function StockQuery() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const fromScan = searchParams.get("from") === "scan";
+  const scanDate = searchParams.get("scanDate") ?? "";
+  const scanContext = (location.state as ScanReturnState | null)?.scanContext ?? null;
 
   const cleanKeyword = keyword.trim();
   const directCode = cleanKeyword.match(/^\d{6}$/)?.[0] ?? "";
@@ -87,6 +94,13 @@ export default function StockQuery() {
     }
   }
 
+  function goBackToScan() {
+    if (!scanDate) return;
+    navigate(`/scan?date=${encodeURIComponent(scanDate)}`, {
+      state: scanContext ? { scanContext } : undefined,
+    });
+  }
+
   return (
     <main className="container stock-workspace">
       <section className="workspace-head">
@@ -94,6 +108,11 @@ export default function StockQuery() {
           <p className="eyebrow">A 股单股评分</p>
           <h1>输入代码或名称，查看最新评分</h1>
         </div>
+        {fromScan && scanDate && (
+          <button className="btn btn-secondary workspace-back-btn" type="button" onClick={goBackToScan}>
+            返回市场扫描结果
+          </button>
+        )}
       </section>
 
       <section className="query-grid">

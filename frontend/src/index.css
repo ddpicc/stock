@@ -663,6 +663,31 @@ table.data th {
   background: #f8fafc;
 }
 
+.scan-row-link {
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.scan-row-link:hover,
+.scan-row-link:focus-visible {
+  background: var(--color-primary-soft);
+  outline: none;
+}
+
+.scan-row-link:focus-visible td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.scan-row-title {
+  color: var(--color-text);
+  transition: color 160ms ease;
+}
+
+.scan-row-link:hover .scan-row-title,
+.scan-row-link:focus-visible .scan-row-title {
+  color: var(--color-primary);
+}
+
 .rank-cell {
   color: var(--color-primary);
   font-weight: 800;
