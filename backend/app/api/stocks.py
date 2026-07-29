@@ -285,11 +285,6 @@ def realtime_macd(
                 end_date=now.date(),
             )
         )
-        if not minute_rows:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="该股票暂无分钟K线数据",
-            )
 
         latest_bar = minute_rows[-1]
         result = detect_minute_turning_points(minute_rows, lam=lam)

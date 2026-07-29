@@ -1,6 +1,7 @@
 """Synchronize and assemble normalized scoring data."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 import math
 from typing import Any, Iterable
@@ -291,6 +292,20 @@ def _minute_lookback_calendar_days(freq: str, bars: int) -> int:
     return max(int(trading_days_needed / 0.7 * 1.3), 10)
 
 
+def _ensure_minute_history_complete(
+    stock: Stock,
+    *,
+    freq: str,
+    bars: int,
+    rows: Sequence[MinuteInput],
+) -> tuple[MinuteInput, ...]:
+    if len(rows) < bars:
+        raise DataIncompleteError(
+            f"{stock.code} {freq} 分钟数据不足：实际 {len(rows)} 根，至少需要 {bars} 根"
+        )
+    return tuple(rows[-bars:])
+
+
 def recent_minute_inputs(
     stock: Stock,
     *,
@@ -321,7 +336,9 @@ def recent_minute_inputs(
         else:
             raw_rows.append(realtime_row)
     if not raw_rows:
-        return tuple()
+        raise DataIncompleteError(
+            f"{stock.code} {freq} 分钟数据不足：实际 0 根，至少需要 {bars} 根"
+        )
 
     adj_rows = tushare_client.get_adj_factor_history(
         stock.symbol, start_date, end_date
@@ -357,4 +374,4 @@ def recent_minute_inputs(
             deduped[-1] = row
         else:
             deduped.append(row)
-    return tuple(deduped[-bars:])
+    return _ensure_minute_history_complete(stock, freq=freq, bars=bars, rows=deduped)

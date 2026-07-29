@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,7 @@ from app.algorithm.engine import DailyInput
 from app.database import Base
 from app.models import DailyBar, MoneyFlow, Stock
 from app.services import market_data
+from app.services.errors import DataIncompleteError
 from app.services.market_data import build_scoring_input
 
 
@@ -246,7 +248,7 @@ def test_recent_minute_inputs_replaces_last_bar_with_rt_min(monkeypatch):
         ],
     )
 
-    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=10, end_date=date(2026, 7, 27))
+    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=2, end_date=date(2026, 7, 27))
 
     assert len(rows) == 2
     assert rows[-1].trade_time == datetime(2026, 7, 27, 9, 45)
@@ -304,8 +306,52 @@ def test_recent_minute_inputs_appends_new_rt_min_bar(monkeypatch):
         ],
     )
 
-    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=10, end_date=date(2026, 7, 27))
+    rows = market_data.recent_minute_inputs(stock, freq="15min", bars=3, end_date=date(2026, 7, 27))
 
     assert len(rows) == 3
     assert rows[-1].trade_time == datetime(2026, 7, 27, 10, 0)
     assert rows[-1].close == 10.35
+
+
+def test_recent_minute_inputs_raises_when_history_is_short(monkeypatch):
+    stock = Stock(code="600000", symbol="600000.SH", name="浦发银行", market="主板")
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_minute_history",
+        lambda symbol, freq, start_date, end_date: [
+            {
+                "ts_code": symbol,
+                "trade_time": datetime(2026, 7, 27, 9, 30),
+                "open": 10.0,
+                "high": 10.1,
+                "low": 9.9,
+                "close": 10.0,
+                "volume": 1000.0,
+                "amount": 10000.0,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_realtime_minute_bar",
+        lambda symbol, freq: {
+            "ts_code": symbol,
+            "trade_time": datetime(2026, 7, 27, 9, 45),
+            "open": 10.2,
+            "high": 10.3,
+            "low": 10.1,
+            "close": 10.25,
+            "volume": 1500.0,
+            "amount": 15000.0,
+        },
+    )
+    monkeypatch.setattr(
+        market_data.tushare_client,
+        "get_adj_factor_history",
+        lambda symbol, start_date, end_date: [
+            {"ts_code": symbol, "trade_date": date(2026, 7, 27), "adj_factor": 1.0}
+        ],
+    )
+
+    with pytest.raises(DataIncompleteError, match="600000 15min 分钟数据不足：实际 2 根，至少需要 3 根"):
+        market_data.recent_minute_inputs(stock, freq="15min", bars=3, end_date=date(2026, 7, 27))

@@ -13,6 +13,7 @@ from app.main import app
 from app.algorithm.engine import DailyInput, MinuteInput
 from app.models import DailyBar, FactorSnapshot, MoneyFlow, Stock
 from app.services import market_data, tushare_client
+from app.services.errors import DataIncompleteError
 
 
 def _disable_scan_recovery(monkeypatch):
@@ -338,3 +339,47 @@ def test_realtime_macd_endpoint_uses_latest_minute_bar(monkeypatch):
     assert body["realtime_time"].startswith("2026-07-27T09:45:00")
     assert body["macd_points"]
     assert "turning_points" in body
+
+
+def test_realtime_macd_endpoint_returns_422_when_history_is_short(monkeypatch):
+    _disable_scan_recovery(monkeypatch)
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    def override_db():
+        with Session(engine) as db:
+            yield db
+
+    with Session(engine) as db:
+        db.add(
+            Stock(
+                code="600000",
+                symbol="600000.SH",
+                name="示例股票",
+                market="主板",
+                metadata_source="tushare_stock_basic",
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(
+        market_data,
+        "recent_minute_inputs",
+        lambda stock, freq, bars, end_date: (_ for _ in ()).throw(
+            DataIncompleteError("600000 15min 分钟数据不足：实际 1 根，至少需要 240 根")
+        ),
+    )
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/stocks/600000/realtime-macd", params={"period": "15min"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "600000 15min 分钟数据不足：实际 1 根，至少需要 240 根"
