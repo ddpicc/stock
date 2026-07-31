@@ -707,6 +707,26 @@ table.data th {
   overflow-x: auto;
 }
 
+/* 横滑提示容器：宽屏隐藏提示，仅窄屏显示 */
+.table-scroll-hint {
+  width: 100%;
+}
+
+.table-scroll-tip {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .table-scroll-tip {
+    display: block;
+    padding: 8px 16px 0;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+    text-align: right;
+    letter-spacing: 0.5px;
+  }
+}
+
 .scan-table {
   width: 100%;
   min-width: 820px;
@@ -788,12 +808,16 @@ table.data th {
     font-size: 24px;
   }
 
+  /* 汇总指标卡：默认 3 列 / 4 列，移动端降到 2 列更紧凑 */
   .query-grid,
   .metric-grid,
   .signal-grid,
-  .scan-summary-grid,
   .market-data-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .scan-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .recent-data-panel {
@@ -808,11 +832,75 @@ table.data th {
     grid-template-columns: 1fr;
   }
 
+  /* 扫描工具栏：窄屏下字段与按钮纵向堆叠，按钮撑满 */
+  .scan-toolbar-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .scan-toolbar-fields .btn {
+    width: 100%;
+  }
+
+  /* 折叠标题栏：窄屏下隐藏副标题，避免挤压计数徽标与箭头 */
+  .scan-panel-head--collapsible {
+    padding: 16px;
+  }
+
+  .scan-panel-head--collapsible .scan-panel-head-text .muted {
+    display: none;
+  }
+
+  .scan-panel-head--collapsible h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .scan-panel-head {
+    padding: 16px;
+  }
+
+  .scan-panel-head h2 {
+    font-size: 18px;
+  }
+
+  .scan-table {
+    min-width: 720px;
+  }
+
   .btn {
     width: 100%;
   }
 
   .suggestions {
     top: 139px;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    padding: 14px 12px 28px;
+  }
+
+  /* 小屏手机：指标卡再降到单列 */
+  .query-grid,
+  .metric-grid,
+  .signal-grid,
+  .market-data-grid,
+  .scan-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .metric-card strong {
+    font-size: 20px;
+  }
+
+  .scan-panel-head--collapsible,
+  .scan-panel-head {
+    padding: 14px 12px;
+  }
+
+  .scan-panel-head h2,
+  .scan-panel-head--collapsible h2 {
+    font-size: 16px;
   }
 }

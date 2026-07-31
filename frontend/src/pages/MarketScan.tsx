@@ -401,8 +401,10 @@ export default function MarketScan() {
   // 复用：渲染一个含排名/股票/评分的扫描结果表格（供各 MACD 指标列表共用）。
   function renderResultTable(rows: ScanResult[], keyPrefix: string) {
     return (
-      <div className="table-scroll">
-        <table className="scan-table">
+      <div className="table-scroll-hint">
+        <span className="table-scroll-tip">← 横向滑动查看更多 →</span>
+        <div className="table-scroll">
+          <table className="scan-table">
           <thead>{TABLE_HEADERS}</thead>
           <tbody>
             {rows.map((row, index) => (
@@ -429,7 +431,8 @@ export default function MarketScan() {
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
     );
   }
@@ -605,8 +608,10 @@ export default function MarketScan() {
             暂无 Top 20 数据。请确认外部 Cron 已触发扫描。
           </div>
         ) : (
-          <div className="table-scroll">
-            <table className="scan-table">
+          <div className="table-scroll-hint">
+            <span className="table-scroll-tip">← 横向滑动查看更多 →</span>
+            <div className="table-scroll">
+              <table className="scan-table">
               <thead>
                 <tr>
                   <th>排名</th>
@@ -643,7 +648,8 @@ export default function MarketScan() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         )}
       </section>
