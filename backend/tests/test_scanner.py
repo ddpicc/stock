@@ -383,7 +383,11 @@ def test_score_bundle_records_macd_buy_signal_fields(monkeypatch):
                 triggered_today=True,
                 recent_window_days=5,
                 recent_trigger_date=date(2026, 6, 25),
-            )
+            ),
+            # 扫描交易日当天为一个 DIF 上行拐点（红色 ↑）。
+            turning_points=(
+                SimpleNamespace(trade_date=date(2026, 6, 25), direction="up"),
+            ),
         ),
     )
 
@@ -392,6 +396,7 @@ def test_score_bundle_records_macd_buy_signal_fields(monkeypatch):
     assert scored.scan_result.status == "scored"
     assert scored.scan_result.macd_buy_triggered_today is True
     assert scored.scan_result.macd_buy_active is True
+    assert scored.scan_result.macd_turning_up is True
     assert scored.scan_result.macd_buy_recent_trigger_date == date(2026, 6, 25)
 
 
@@ -422,6 +427,7 @@ def test_run_daily_scan_persists_factor_snapshots(monkeypatch):
     assert results[0].status == "scored"
     assert isinstance(results[0].macd_buy_triggered_today, bool)
     assert isinstance(results[0].macd_buy_active, bool)
+    assert isinstance(results[0].macd_turning_up, bool)
     assert len(snapshots) == 1
     assert snapshots[0].stock_code == "600000"
     assert snapshots[0].market_source == "tushare_daily_adj_factor"

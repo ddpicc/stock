@@ -111,6 +111,20 @@ def macd_buy_active_results(db: Session, run_id: int, limit: int) -> list[ScanRe
     )
 
 
+def macd_turning_up_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
+    return (
+        db.query(ScanResult)
+        .filter(
+            ScanResult.run_id == run_id,
+            ScanResult.status == "scored",
+            ScanResult.macd_turning_up.is_(True),
+        )
+        .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
+        .limit(limit)
+        .all()
+    )
+
+
 def recent_runs(db: Session, limit: int = 20) -> list[ScanRun]:
     return (
         db.query(ScanRun)
@@ -297,6 +311,7 @@ def execute_scan(
         run.failed_count = 0
         run.macd_buy_triggered_count = 0
         run.macd_buy_active_count = 0
+        run.macd_turning_up_count = 0
         run.zero_effective = False
         db.commit()
         db.refresh(run)
@@ -339,6 +354,8 @@ def execute_scan(
                     run.macd_buy_triggered_count += 1
                 if scored.scan_result.macd_buy_active:
                     run.macd_buy_active_count += 1
+                if scored.scan_result.macd_turning_up:
+                    run.macd_turning_up_count += 1
             elif scored.scan_result.status == "excluded":
                 run.excluded_count += 1
             elif scored.scan_result.status == "failed":
@@ -475,8 +492,16 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
         )
         status = "excluded" if result.exclusion_reason else "scored"
         macd_summary = None
+        macd_turning_up = False
         if status == "scored":
-            macd_summary = detect_daily_turning_points(bundle.rows).open_position_summary
+            turning_result = detect_daily_turning_points(bundle.rows)
+            macd_summary = turning_result.open_position_summary
+            # 扫描交易日当天是否为 DIF 上行拐点（对应 K 线图红色 ↑ 标志）。
+            latest_date = bundle.rows[-1].trade_date
+            macd_turning_up = any(
+                tp.trade_date == latest_date and tp.direction == "up"
+                for tp in turning_result.turning_points
+            )
         return ScoredBundle(
             scan_result=ScanResult(
                 **base,
@@ -490,6 +515,7 @@ def _score_bundle(run: ScanRun, bundle: ScanInputBundle) -> ScoredBundle:
                     bool(macd_summary.triggered_today) if macd_summary else False
                 ),
                 macd_buy_active=bool(macd_summary.active) if macd_summary else False,
+                macd_turning_up=macd_turning_up,
                 macd_buy_recent_trigger_date=(
                     macd_summary.recent_trigger_date if macd_summary else None
                 ),

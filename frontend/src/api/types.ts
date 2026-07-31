@@ -150,6 +150,8 @@ export interface ScanRun {
   failed_count: number;
   macd_buy_triggered_count: number;
   macd_buy_active_count: number;
+  /** 扫描交易日当天为 DIF 上行拐点（红色 ↑）的股票数 */
+  macd_turning_up_count: number;
   /** 跑完但无有效评分（success_count==0，如数据未对齐），查看时应提示而非展示空结果 */
   zero_effective: boolean;
   started_at: string;
@@ -170,6 +172,8 @@ export interface ScanResult {
   algorithm_version: string;
   macd_buy_triggered_today: boolean;
   macd_buy_active: boolean;
+  /** 扫描交易日当天是否为 DIF 上行拐点（对应 K 线图红色 ↑ 标志） */
+  macd_turning_up: boolean;
   macd_buy_recent_trigger_date: string | null;
 }
 
@@ -181,6 +185,7 @@ export interface ScanLatest {
   results: ScanResult[];
   macd_buy_results: ScanResult[];
   macd_buy_active_results: ScanResult[];
+  macd_turning_up_results: ScanResult[];
 }
 
 export interface ScanRestoreSnapshot {

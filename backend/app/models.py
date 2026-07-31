@@ -158,6 +158,8 @@ class ScanRun(Base):
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
     macd_buy_triggered_count: Mapped[int] = mapped_column(Integer, default=0)
     macd_buy_active_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 扫描交易日当天为 DIF 上行拐点(direction="up")的股票数
+    macd_turning_up_count: Mapped[int] = mapped_column(Integer, default=0)
     # True 表示本次扫描虽正常跑完(status=done)，但无任何有效评分(success_count==0)，
     # 典型是当日行情/资金流尚未对齐。查看结果时应提示用户而非展示空列表。
     zero_effective: Mapped[bool] = mapped_column(
@@ -204,6 +206,10 @@ class ScanResult(Base):
         Boolean, nullable=False, default=False, server_default=text("0")
     )
     macd_buy_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    # 扫描交易日当天是否为 DIF 上行拐点（对应 K 线图上的红色 ↑ 标志）
+    macd_turning_up: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("0")
     )
     macd_buy_recent_trigger_date: Mapped[Optional[date]] = mapped_column(

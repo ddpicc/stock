@@ -336,6 +336,7 @@ export default function MarketScan() {
             failed_count: activeRun?.id === result.run_id ? activeRun.failed_count : 0,
             macd_buy_triggered_count: activeRun?.id === result.run_id ? activeRun.macd_buy_triggered_count : 0,
             macd_buy_active_count: activeRun?.id === result.run_id ? activeRun.macd_buy_active_count : 0,
+            macd_turning_up_count: activeRun?.id === result.run_id ? activeRun.macd_turning_up_count : 0,
             zero_effective: activeRun?.id === result.run_id ? activeRun.zero_effective : false,
             started_at:
               activeRun?.id === result.run_id
@@ -537,8 +538,8 @@ export default function MarketScan() {
           value={visibleRun ? String(visibleRun.macd_buy_triggered_count) : "--"}
         />
         <Metric
-          label="MACD多头激活"
-          value={visibleRun ? String(visibleRun.macd_buy_active_count) : "--"}
+          label="MACD红色↑拐点"
+          value={visibleRun ? String(visibleRun.macd_turning_up_count) : "--"}
         />
       </section>
 
@@ -667,17 +668,17 @@ export default function MarketScan() {
       <section className="panel scan-panel">
         <div className="scan-panel-head">
           <div>
-            <h2>MACD 多头激活</h2>
+            <h2>MACD 红色↑拐点</h2>
             <p className="muted">
-              使用日线 MACD 开仓信号，展示扫描交易日处于多头激活状态的股票
+              使用日线 MACD 拐点检测，展示扫描交易日当天为 DIF 上行拐点的股票（对应 K 线图红色 ↑）
             </p>
           </div>
         </div>
 
         {loading ? (
-          <div className="empty-state">正在加载 MACD 多头激活结果</div>
-        ) : !data?.macd_buy_active_results.length ? (
-          <div className="empty-state">该交易日无 MACD 多头激活股票</div>
+          <div className="empty-state">正在加载 MACD 上行拐点结果</div>
+        ) : !data?.macd_turning_up_results.length ? (
+          <div className="empty-state">该交易日无 MACD 上行拐点股票</div>
         ) : (
           <div className="table-scroll">
             <table className="scan-table">
@@ -693,9 +694,9 @@ export default function MarketScan() {
                 </tr>
               </thead>
               <tbody>
-                {data.macd_buy_active_results.map((row, index) => (
+                {data.macd_turning_up_results.map((row, index) => (
                   <tr
-                    key={`macd-active-${row.code}`}
+                    key={`macd-turning-${row.code}`}
                     className="scan-row-link"
                     role="link"
                     tabIndex={0}

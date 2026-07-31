@@ -178,6 +178,7 @@ class ScanRunOut(BaseModel):
     failed_count: int
     macd_buy_triggered_count: int = 0
     macd_buy_active_count: int = 0
+    macd_turning_up_count: int = 0
     # 是否为「跑完但无有效评分」的无效扫描（success_count==0，如数据未对齐）
     zero_effective: bool = False
     started_at: datetime
@@ -198,6 +199,7 @@ class ScanResultOut(BaseModel):
     algorithm_version: str
     macd_buy_triggered_today: bool = False
     macd_buy_active: bool = False
+    macd_turning_up: bool = False
     macd_buy_recent_trigger_date: date | None = None
 
 
@@ -209,6 +211,7 @@ class ScanLatestOut(BaseModel):
     results: list[ScanResultOut]
     macd_buy_results: list[ScanResultOut] = []
     macd_buy_active_results: list[ScanResultOut] = []
+    macd_turning_up_results: list[ScanResultOut] = []
 
 
 class ScanTradeDatesOut(BaseModel):
