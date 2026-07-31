@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, errMsg } from "../api/client";
 import type {
@@ -337,6 +337,7 @@ export default function MarketScan() {
             macd_buy_triggered_count: activeRun?.id === result.run_id ? activeRun.macd_buy_triggered_count : 0,
             macd_buy_active_count: activeRun?.id === result.run_id ? activeRun.macd_buy_active_count : 0,
             macd_turning_up_count: activeRun?.id === result.run_id ? activeRun.macd_turning_up_count : 0,
+            macd_both_signal_count: activeRun?.id === result.run_id ? activeRun.macd_both_signal_count : 0,
             zero_effective: activeRun?.id === result.run_id ? activeRun.zero_effective : false,
             started_at:
               activeRun?.id === result.run_id
@@ -395,6 +396,42 @@ export default function MarketScan() {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     openStock(row);
+  }
+
+  // 复用：渲染一个含排名/股票/评分的扫描结果表格（供各 MACD 指标列表共用）。
+  function renderResultTable(rows: ScanResult[], keyPrefix: string) {
+    return (
+      <div className="table-scroll">
+        <table className="scan-table">
+          <thead>{TABLE_HEADERS}</thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr
+                key={`${keyPrefix}-${row.code}`}
+                className="scan-row-link"
+                role="link"
+                tabIndex={0}
+                onClick={() => openStock(row)}
+                onKeyDown={(event) => onStockRowKeyDown(event, row)}
+              >
+                <td className="rank-cell">{index + 1}</td>
+                <td>
+                  <strong className="scan-row-title">{row.name || row.code}</strong>
+                  <span className="stock-code">{row.code}</span>
+                </td>
+                <td>{row.market}</td>
+                <td>
+                  <ScoreBadge score={row.score} grade={row.grade} />
+                </td>
+                <td>{row.trend_score.toFixed(2)}</td>
+                <td>{row.momentum_score.toFixed(2)}</td>
+                <td>{row.slope.toFixed(6)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   }
 
   const run = data?.run ?? null;
@@ -541,6 +578,10 @@ export default function MarketScan() {
           label="MACD红色↑拐点"
           value={visibleRun ? String(visibleRun.macd_turning_up_count) : "--"}
         />
+        <Metric
+          label="买入+拐点双重"
+          value={visibleRun ? String(visibleRun.macd_both_signal_count) : "--"}
+        />
       </section>
 
       <section className="panel scan-panel">
@@ -607,121 +648,36 @@ export default function MarketScan() {
         )}
       </section>
 
-      <section className="panel scan-panel">
-        <div className="scan-panel-head">
-          <div>
-            <h2>最近一日 MACD 买入触发</h2>
-            <p className="muted">
-              使用日线 MACD 开仓信号，统计扫描交易日首次触发的股票
-            </p>
-          </div>
-        </div>
+      <CollapsibleScanSection
+        title="买入信号 + 红色↑拐点（双重）"
+        subtitle="扫描交易日当天同时满足 MACD 买入触发与上行拐点的股票，信号强度最高"
+        count={visibleRun?.macd_both_signal_count}
+        loading={loading}
+        emptyHint="该交易日无双重信号股票"
+        highlight
+      >
+        {renderResultTable(data?.macd_both_signal_results ?? [], "macd-both")}
+      </CollapsibleScanSection>
 
-        {loading ? (
-          <div className="empty-state">正在加载 MACD 买入触发结果</div>
-        ) : !data?.macd_buy_results.length ? (
-          <div className="empty-state">该交易日无新增 MACD 买入触发股票</div>
-        ) : (
-          <div className="table-scroll">
-            <table className="scan-table">
-              <thead>
-                <tr>
-                  <th>排名</th>
-                  <th>股票</th>
-                  <th>市场</th>
-                  <th>评分</th>
-                  <th>T</th>
-                  <th>K</th>
-                  <th>S</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.macd_buy_results.map((row, index) => (
-                  <tr
-                    key={`macd-${row.code}`}
-                    className="scan-row-link"
-                    role="link"
-                    tabIndex={0}
-                    onClick={() => openStock(row)}
-                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
-                  >
-                    <td className="rank-cell">{index + 1}</td>
-                    <td>
-                      <strong className="scan-row-title">{row.name || row.code}</strong>
-                      <span className="stock-code">{row.code}</span>
-                    </td>
-                    <td>{row.market}</td>
-                    <td>
-                      <ScoreBadge score={row.score} grade={row.grade} />
-                    </td>
-                    <td>{row.trend_score.toFixed(2)}</td>
-                    <td>{row.momentum_score.toFixed(2)}</td>
-                    <td>{row.slope.toFixed(6)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <CollapsibleScanSection
+        title="最近一日 MACD 买入触发"
+        subtitle="使用日线 MACD 开仓信号，统计扫描交易日首次触发的股票"
+        count={visibleRun?.macd_buy_triggered_count}
+        loading={loading}
+        emptyHint="该交易日无新增 MACD 买入触发股票"
+      >
+        {renderResultTable(data?.macd_buy_results ?? [], "macd-buy")}
+      </CollapsibleScanSection>
 
-      <section className="panel scan-panel">
-        <div className="scan-panel-head">
-          <div>
-            <h2>MACD 红色↑拐点</h2>
-            <p className="muted">
-              使用日线 MACD 拐点检测，展示扫描交易日当天为 DIF 上行拐点的股票（对应 K 线图红色 ↑）
-            </p>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="empty-state">正在加载 MACD 上行拐点结果</div>
-        ) : !data?.macd_turning_up_results.length ? (
-          <div className="empty-state">该交易日无 MACD 上行拐点股票</div>
-        ) : (
-          <div className="table-scroll">
-            <table className="scan-table">
-              <thead>
-                <tr>
-                  <th>排名</th>
-                  <th>股票</th>
-                  <th>市场</th>
-                  <th>评分</th>
-                  <th>T</th>
-                  <th>K</th>
-                  <th>S</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.macd_turning_up_results.map((row, index) => (
-                  <tr
-                    key={`macd-turning-${row.code}`}
-                    className="scan-row-link"
-                    role="link"
-                    tabIndex={0}
-                    onClick={() => openStock(row)}
-                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
-                  >
-                    <td className="rank-cell">{index + 1}</td>
-                    <td>
-                      <strong className="scan-row-title">{row.name || row.code}</strong>
-                      <span className="stock-code">{row.code}</span>
-                    </td>
-                    <td>{row.market}</td>
-                    <td>
-                      <ScoreBadge score={row.score} grade={row.grade} />
-                    </td>
-                    <td>{row.trend_score.toFixed(2)}</td>
-                    <td>{row.momentum_score.toFixed(2)}</td>
-                    <td>{row.slope.toFixed(6)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <CollapsibleScanSection
+        title="MACD 红色↑拐点"
+        subtitle="使用日线 MACD 拐点检测，展示扫描交易日当天为 DIF 上行拐点的股票（对应 K 线图红色 ↑）"
+        count={visibleRun?.macd_turning_up_count}
+        loading={loading}
+        emptyHint="该交易日无 MACD 上行拐点股票"
+      >
+        {renderResultTable(data?.macd_turning_up_results ?? [], "macd-turning")}
+      </CollapsibleScanSection>
     </main>
   );
 }
@@ -739,3 +695,78 @@ function fmt(value: string | null): string {
   if (!value) return "未完成";
   return new Date(value).toLocaleString("zh-CN");
 }
+
+const TABLE_HEADERS = (
+  <tr>
+    <th>排名</th>
+    <th>股票</th>
+    <th>市场</th>
+    <th>评分</th>
+    <th>T</th>
+    <th>K</th>
+    <th>S</th>
+  </tr>
+);
+
+interface CollapsibleScanSectionProps {
+  title: string;
+  subtitle: string;
+  count?: number;
+  loading: boolean;
+  emptyHint: string;
+  /** 标记为「重要」(如双重信号)，标题左侧显示醒目徽标 */
+  highlight?: boolean;
+  children: ReactNode;
+}
+
+/**
+ * 可折叠的扫描结果区块：标题栏可点击展开/收起，右侧显示计数徽标与展开箭头。
+ * 默认折叠，让页面在汇总卡片之外保持简洁。
+ */
+function CollapsibleScanSection({
+  title,
+  subtitle,
+  count,
+  loading,
+  emptyHint,
+  highlight = false,
+  children,
+}: CollapsibleScanSectionProps) {
+  const [open, setOpen] = useState(false);
+  const hasCount = typeof count === "number" ? count > 0 : !loading;
+  return (
+    <section className="panel scan-panel">
+      <button
+        type="button"
+        className="scan-panel-head scan-panel-head--collapsible"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <div className="scan-panel-head-text">
+          <h2>
+            {title}
+            {highlight && <span className="scan-highlight-badge">★</span>}
+          </h2>
+          <p className="muted">{subtitle}</p>
+        </div>
+        <div className="scan-panel-head-right">
+          {typeof count === "number" && (
+            <span className="scan-count-badge">{count}</span>
+          )}
+          <span className={`scan-toggle ${open ? "is-open" : ""}`} aria-hidden>
+            ▼
+          </span>
+        </div>
+      </button>
+      {open &&
+        (loading ? (
+          <div className="empty-state">{emptyHint}</div>
+        ) : hasCount ? (
+          children
+        ) : (
+          <div className="empty-state">{emptyHint}</div>
+        ))}
+    </section>
+  );
+}
+

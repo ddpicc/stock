@@ -160,6 +160,8 @@ class ScanRun(Base):
     macd_buy_active_count: Mapped[int] = mapped_column(Integer, default=0)
     # 扫描交易日当天为 DIF 上行拐点(direction="up")的股票数
     macd_turning_up_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 扫描交易日当天同时满足买入触发与上行拐点的股票数
+    macd_both_signal_count: Mapped[int] = mapped_column(Integer, default=0)
     # True 表示本次扫描虽正常跑完(status=done)，但无任何有效评分(success_count==0)，
     # 典型是当日行情/资金流尚未对齐。查看结果时应提示用户而非展示空列表。
     zero_effective: Mapped[bool] = mapped_column(

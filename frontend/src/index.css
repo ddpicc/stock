@@ -630,6 +630,72 @@ table.data th {
   margin: 0;
 }
 
+/* 可折叠区块：标题栏即按钮，点击展开/收起 */
+.scan-panel-head--collapsible {
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.scan-panel-head--collapsible:hover {
+  background-color: var(--color-surface-alt, #f8fafc);
+}
+
+.scan-panel-head--collapsible:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: -2px;
+}
+
+/* button 内部布局：左侧文字 + 右侧计数/箭头 */
+.scan-panel-head-text {
+  min-width: 0;
+}
+
+.scan-panel-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.scan-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--color-surface-alt, #eef2f7);
+  color: var(--color-text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-toggle {
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 12px;
+  transition: transform 0.15s ease;
+  /* 折叠态朝右下，展开态转 180° 朝上 */
+  transform: rotate(-90deg);
+}
+
+.scan-toggle.is-open {
+  transform: rotate(0deg);
+}
+
+.scan-highlight-badge {
+  margin-left: 8px;
+  color: #f59e0b;
+  font-size: 16px;
+}
+
 .empty-state {
   padding: 36px 22px;
   color: var(--color-text-secondary);

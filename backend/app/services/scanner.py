@@ -125,6 +125,22 @@ def macd_turning_up_results(db: Session, run_id: int, limit: int) -> list[ScanRe
     )
 
 
+def macd_both_signal_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
+    """当天同时满足买入触发与上行拐点的股票（按评分降序）。"""
+    return (
+        db.query(ScanResult)
+        .filter(
+            ScanResult.run_id == run_id,
+            ScanResult.status == "scored",
+            ScanResult.macd_buy_triggered_today.is_(True),
+            ScanResult.macd_turning_up.is_(True),
+        )
+        .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
+        .limit(limit)
+        .all()
+    )
+
+
 def recent_runs(db: Session, limit: int = 20) -> list[ScanRun]:
     return (
         db.query(ScanRun)
@@ -312,6 +328,7 @@ def execute_scan(
         run.macd_buy_triggered_count = 0
         run.macd_buy_active_count = 0
         run.macd_turning_up_count = 0
+        run.macd_both_signal_count = 0
         run.zero_effective = False
         db.commit()
         db.refresh(run)
@@ -356,6 +373,11 @@ def execute_scan(
                     run.macd_buy_active_count += 1
                 if scored.scan_result.macd_turning_up:
                     run.macd_turning_up_count += 1
+                if (
+                    scored.scan_result.macd_buy_triggered_today
+                    and scored.scan_result.macd_turning_up
+                ):
+                    run.macd_both_signal_count += 1
             elif scored.scan_result.status == "excluded":
                 run.excluded_count += 1
             elif scored.scan_result.status == "failed":
