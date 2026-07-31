@@ -8,7 +8,8 @@ import type {
   Stock,
 } from "../api/types";
 import KLineChart, { ScoreTrendKLine } from "../components/KLineChart";
-import RealtimeMacdChart from "../components/RealtimeMacdChart";
+// 实时 MACD 图表暂时隐藏，恢复请取消下行注释
+// import RealtimeMacdChart from "../components/RealtimeMacdChart";
 import ScoreBadge from "../components/ScoreBadge";
 
 // Single-stock scoring page: type a code/name, get the latest persisted score.
@@ -212,7 +213,8 @@ export default function StockQuery() {
 
           <OpenPositionSignalSection signal={result.open_position_signal} />
           <MarketDataSection result={result} />
-          <RealtimeMacdChart code={result.code} />
+          {/* 实时 MACD 图表暂时隐藏，恢复请取消下面这行的注释
+          <RealtimeMacdChart code={result.code} /> */}
         </section>
       )}
     </main>
