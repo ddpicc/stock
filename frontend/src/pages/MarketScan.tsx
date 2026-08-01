@@ -617,6 +617,7 @@ export default function MarketScan() {
         loading={loading}
         emptyHint="该交易日无双重信号股票"
         highlight
+        defaultOpen
       >
         {renderResultTable(data?.macd_both_signal_results ?? [], "macd-both")}
       </CollapsibleScanSection>
@@ -641,72 +642,21 @@ export default function MarketScan() {
         {renderResultTable(data?.macd_turning_up_results ?? [], "macd-turning")}
       </CollapsibleScanSection>
 
-      <section className="panel scan-panel">
-        <div className="scan-panel-head">
-          <div>
-            <h2>评分结果</h2>
-            <p className="muted">
-              {activeRun && isActiveScanStatus(activeRun.status)
-                ? `${activeRun.status === "queued" ? "任务排队中" : "任务运行中"} · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`
-                : run
-                  ? `交易日 ${run.trade_date} · 完成时间 ${fmt(run.finished_at)} · ${run.algorithm_version}`
-                  : `交易日 ${showingDate} 暂无完成的市场扫描`}
-            </p>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="empty-state">正在加载扫描结果</div>
-        ) : !data?.results.length ? (
-          <div className="empty-state">
-            暂无 Top 20 数据。请确认外部 Cron 已触发扫描。
-          </div>
-        ) : (
-          <div className="table-scroll-hint">
-            <span className="table-scroll-tip">← 横向滑动查看更多 →</span>
-            <div className="table-scroll">
-              <table className="scan-table">
-              <thead>
-                <tr>
-                  <th>排名</th>
-                  <th>股票</th>
-                  <th>市场</th>
-                  <th>评分</th>
-                  <th>T</th>
-                  <th>K</th>
-                  <th>S</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.results.map((row, index) => (
-                  <tr
-                    key={row.code}
-                    className="scan-row-link"
-                    role="link"
-                    tabIndex={0}
-                    onClick={() => openStock(row)}
-                    onKeyDown={(event) => onStockRowKeyDown(event, row)}
-                  >
-                    <td className="rank-cell">{index + 1}</td>
-                    <td>
-                      <strong className="scan-row-title">{row.name || row.code}</strong>
-                      <span className="stock-code">{row.code}</span>
-                    </td>
-                    <td>{row.market}</td>
-                    <td>
-                      <ScoreBadge score={row.score} grade={row.grade} />
-                    </td>
-                    <td>{row.trend_score.toFixed(2)}</td>
-                    <td>{row.momentum_score.toFixed(2)}</td>
-                    <td>{row.slope.toFixed(6)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </section>
+      <CollapsibleScanSection
+        title="评分结果"
+        subtitle={
+          activeRun && isActiveScanStatus(activeRun.status)
+            ? `${activeRun.status === "queued" ? "任务排队中" : "任务运行中"} · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`
+            : run
+              ? `交易日 ${run.trade_date} · 完成时间 ${fmt(run.finished_at)} · ${run.algorithm_version}`
+              : `交易日 ${showingDate} 暂无完成的市场扫描`
+        }
+        count={data?.results.length}
+        loading={loading}
+        emptyHint="暂无 Top 20 数据。请确认外部 Cron 已触发扫描。"
+      >
+        {renderResultTable(data?.results ?? [], "score")}
+      </CollapsibleScanSection>
     </main>
   );
 }
@@ -745,6 +695,8 @@ interface CollapsibleScanSectionProps {
   emptyHint: string;
   /** 标记为「重要」(如双重信号)，标题左侧显示醒目徽标 */
   highlight?: boolean;
+  /** 默认是否展开，默认折叠 */
+  defaultOpen?: boolean;
   children: ReactNode;
 }
 
@@ -759,9 +711,10 @@ function CollapsibleScanSection({
   loading,
   emptyHint,
   highlight = false,
+  defaultOpen = false,
   children,
 }: CollapsibleScanSectionProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const hasCount = typeof count === "number" ? count > 0 : !loading;
   return (
     <section className="panel scan-panel">
