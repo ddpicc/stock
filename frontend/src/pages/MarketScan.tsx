@@ -66,6 +66,9 @@ export default function MarketScan() {
   const [activeRunId, setActiveRunId] = useState<number | null>(null);
   const [activeRun, setActiveRun] = useState<ScanRun | null>(null);
   const restoredScrollYRef = useRef<number | null>(null);
+  // 用于 selectedDate ↔ URL ?date= 的单向收敛同步，避免双向回写造成无限循环
+  const hasSyncedDateRef = useRef(false);
+  const lastSyncedDateRef = useRef<string | null>(null);
   const restoreState = (location.state as ScanReturnState | null)?.scanContext ?? null;
 
   function rememberActiveRun(runId: number) {
@@ -168,11 +171,8 @@ export default function MarketScan() {
         setTradeDates(dates);
         setSelectedDate((current) => {
           if (current && dates.includes(current)) return current;
-          const nextDate = dates[0] || current;
-          if (nextDate) {
-            updateDateSearchParam(nextDate, true);
-          }
-          return nextDate;
+          // 交给统一的同步 effect 把新日期写回 URL，避免重复/竞争写入
+          return dates[0] || current;
         });
       })
       .catch((e) => setError(errMsg(e)))
@@ -235,18 +235,41 @@ export default function MarketScan() {
     window.setTimeout(() => window.scrollTo({ top: scrollY, behavior: "auto" }), 0);
   }, [data]);
 
+  // selectedDate 与 URL ?date= 的单向收敛同步：
+  // - 首次渲染以 state 为准（初始化来源），写回 URL
+  // - 后续谁变了跟谁：URL 变 → 更新 state；state 变 → 更新 URL
+  // 用 lastSyncedDateRef 锁住"最后一次已对齐的值"，避免两个方向互相追逐
   useEffect(() => {
     const queryDate = searchParams.get("date") ?? "";
-    if (queryDate && queryDate !== selectedDate) {
-      setSelectedDate(queryDate);
-    }
-  }, [searchParams, selectedDate]);
 
-  useEffect(() => {
-    if (!selectedDate) return;
-    const queryDate = searchParams.get("date") ?? "";
-    if (queryDate !== selectedDate) {
-      updateDateSearchParam(selectedDate, queryDate === "");
+    if (!hasSyncedDateRef.current) {
+      // 首次：selectedDate 由 useState(searchParams) 或 snapshot 初始化，以它为准
+      hasSyncedDateRef.current = true;
+      lastSyncedDateRef.current = selectedDate || null;
+      if (queryDate !== selectedDate) {
+        updateDateSearchParam(selectedDate, true);
+      }
+      return;
+    }
+
+    const lastSynced = lastSyncedDateRef.current ?? "";
+    const urlChanged = queryDate !== lastSynced;
+    const stateChanged = selectedDate !== lastSynced;
+
+    if (urlChanged && !stateChanged) {
+      // 来源是浏览器前进/后退或外部导航：URL → state
+      lastSyncedDateRef.current = queryDate || null;
+      setSelectedDate(queryDate);
+    } else if (stateChanged && !urlChanged) {
+      // 来源是用户切换下拉框：state → URL
+      lastSyncedDateRef.current = selectedDate || null;
+      if (selectedDate) updateDateSearchParam(selectedDate, true);
+    } else if (stateChanged && urlChanged) {
+      // 两边都变了：以 state 优先（用户操作意图），避免追逐
+      lastSyncedDateRef.current = selectedDate || null;
+      if (queryDate !== selectedDate && selectedDate) {
+        updateDateSearchParam(selectedDate, true);
+      }
     }
   }, [searchParams, selectedDate]);
 
@@ -587,10 +610,41 @@ export default function MarketScan() {
         />
       </section>
 
+      <CollapsibleScanSection
+        title="买入信号 + 红色↑拐点（双重）"
+        subtitle="扫描交易日当天同时满足 MACD 买入触发与上行拐点的股票，信号强度最高"
+        count={visibleRun?.macd_both_signal_count}
+        loading={loading}
+        emptyHint="该交易日无双重信号股票"
+        highlight
+      >
+        {renderResultTable(data?.macd_both_signal_results ?? [], "macd-both")}
+      </CollapsibleScanSection>
+
+      <CollapsibleScanSection
+        title="最近一日 MACD 买入触发"
+        subtitle="使用日线 MACD 开仓信号，统计扫描交易日首次触发的股票"
+        count={visibleRun?.macd_buy_triggered_count}
+        loading={loading}
+        emptyHint="该交易日无新增 MACD 买入触发股票"
+      >
+        {renderResultTable(data?.macd_buy_results ?? [], "macd-buy")}
+      </CollapsibleScanSection>
+
+      <CollapsibleScanSection
+        title="MACD 红色↑拐点"
+        subtitle="使用日线 MACD 拐点检测，展示扫描交易日当天为 DIF 上行拐点的股票（对应 K 线图红色 ↑）"
+        count={visibleRun?.macd_turning_up_count}
+        loading={loading}
+        emptyHint="该交易日无 MACD 上行拐点股票"
+      >
+        {renderResultTable(data?.macd_turning_up_results ?? [], "macd-turning")}
+      </CollapsibleScanSection>
+
       <section className="panel scan-panel">
         <div className="scan-panel-head">
           <div>
-            <h2>扫描结果</h2>
+            <h2>评分结果</h2>
             <p className="muted">
               {activeRun && isActiveScanStatus(activeRun.status)
                 ? `${activeRun.status === "queued" ? "任务排队中" : "任务运行中"} · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`
@@ -653,37 +707,6 @@ export default function MarketScan() {
           </div>
         )}
       </section>
-
-      <CollapsibleScanSection
-        title="买入信号 + 红色↑拐点（双重）"
-        subtitle="扫描交易日当天同时满足 MACD 买入触发与上行拐点的股票，信号强度最高"
-        count={visibleRun?.macd_both_signal_count}
-        loading={loading}
-        emptyHint="该交易日无双重信号股票"
-        highlight
-      >
-        {renderResultTable(data?.macd_both_signal_results ?? [], "macd-both")}
-      </CollapsibleScanSection>
-
-      <CollapsibleScanSection
-        title="最近一日 MACD 买入触发"
-        subtitle="使用日线 MACD 开仓信号，统计扫描交易日首次触发的股票"
-        count={visibleRun?.macd_buy_triggered_count}
-        loading={loading}
-        emptyHint="该交易日无新增 MACD 买入触发股票"
-      >
-        {renderResultTable(data?.macd_buy_results ?? [], "macd-buy")}
-      </CollapsibleScanSection>
-
-      <CollapsibleScanSection
-        title="MACD 红色↑拐点"
-        subtitle="使用日线 MACD 拐点检测，展示扫描交易日当天为 DIF 上行拐点的股票（对应 K 线图红色 ↑）"
-        count={visibleRun?.macd_turning_up_count}
-        loading={loading}
-        emptyHint="该交易日无 MACD 上行拐点股票"
-      >
-        {renderResultTable(data?.macd_turning_up_results ?? [], "macd-turning")}
-      </CollapsibleScanSection>
     </main>
   );
 }
