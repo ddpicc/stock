@@ -1,0 +1,77 @@
+# Local one-command deployment: PostgreSQL + FastAPI backend + React frontend.
+#
+# Usage:
+#   1. Copy .env.example -> .env and fill in your API keys.
+#   2. docker compose up -d --build
+#   3. Open http://localhost:5173 (frontend)  /  http://localhost:8000/docs (API).
+#
+# Secrets are read from the root .env file (next to this one) via variable
+# interpolation. The services connect to each other over the internal `stock`
+# network using service names as hostnames.
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: stock-db
+    environment:
+      POSTGRES_USER: stock
+      POSTGRES_PASSWORD: stock
+      POSTGRES_DB: stock
+    ports:
+      # Expose so you can inspect the DB with external tools (DBeaver, psql...).
+      # In production, remove this mapping to keep the DB private.
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stock -d stock"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    container_name: stock-backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # `db` here is the service name above; resolved on the internal network.
+      DATABASE_URL: postgresql+psycopg://stock:stock@db:5432/stock
+      TICKFLOW_API_KEY: ${TICKFLOW_API_KEY:-}
+      TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
+      SCAN_TOKEN: ${SCAN_TOKEN:-change-me}
+      ALGORITHM_VERSION: 100002-v1
+      ALGORITHM_CONFIRMED: "true"
+      HISTORY_BARS: "320"
+      SCAN_HISTORY_DAYS: "180"
+      SCAN_TOP_LIMIT: "20"
+      # The frontend is served on a different origin (:5173), so CORS must
+      # explicitly allow it.
+      CORS_ORIGINS: http://localhost:5173,http://localhost:8000
+      APP_ENV: prod
+    ports:
+      # Host 8000 -> container internal 8080 (uvicorn PORT is fixed in the
+      # backend Dockerfile). Keep host 8000 so README examples still work.
+      - "8000:8080"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the production bundle at build time. Point this at the
+        # backend's HOST port, since the browser reaches it from the host.
+        VITE_API_BASE_URL: http://localhost:8000/api
+    container_name: stock-frontend
+    depends_on:
+      - backend
+    ports:
+      # Host 5173 (matches the Vite dev server) -> serve's internal port 3000.
+      - "5173:3000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -1,0 +1,23 @@
+node_modules
+dist
+dist-ssr
+.vite
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local env files must not leak into the image.
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.vscode
+.idea
+.DS_Store
+
+# Version control
+.git
+.gitignore

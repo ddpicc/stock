@@ -1,0 +1,33 @@
+.venv
+venv
+env
+ENV
+
+__pycache__
+*.py[cod]
+*.so
+*.egg-info
+
+# Test / type-check caches.
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local env files must not leak into the image.
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.vscode
+.idea
+.DS_Store
+
+# Version control.
+.git
+.gitignore
+
+# Local SQLite/runtime data.
+*.sqlite
+*.sqlite3
+*.db
