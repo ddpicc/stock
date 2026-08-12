@@ -37,9 +37,8 @@ APP_ENV=prod
 
 - 服务名：`stock-web`
 - 根目录：`frontend`
-- 框架：Vite（由 Zeabur 自动识别）
-- Build Command：`npm ci && npm run build`
-- Output Directory：`dist`
+- 部署方式：Dockerfile（自动识别 `frontend/Dockerfile`）
+- HTTP 端口：`8080`
 
 在前端服务环境变量设置构建时 API 地址：
 
@@ -54,6 +53,8 @@ CORS_ORIGINS=https://<web-domain>
 ```
 
 修改构建时变量后必须重新部署前端。
+
+若服务已经创建过，请在 Zeabur 设置页将“根目录”从 `/frontend` 改成 `frontend`（不要以 `/` 开头），清空手动填写的启动命令和 Dockerfile 覆盖内容，然后重新部署。
 
 ## 3. 上线后首次扫描
 
