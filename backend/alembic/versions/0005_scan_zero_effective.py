@@ -16,14 +16,11 @@ depends_on = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("scan_runs") as batch:
-        batch.add_column(
-            sa.Column(
-                "zero_effective",
-                sa.Boolean(),
-                nullable=False,
-                server_default=sa.text("false"),
-            )
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("scan_runs")}
+    if "zero_effective" not in columns:
+        op.add_column(
+            "scan_runs",
+            sa.Column("zero_effective", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         )
     # 回填存量数据：success_count==0 的 done run 标记为无效评分（数据未对齐等情况）
     op.execute("UPDATE scan_runs SET zero_effective = (success_count = 0)")

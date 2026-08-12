@@ -15,6 +15,8 @@ import type {
   ScoreResult,
   ScoreHistoryPoint,
   Stock,
+  StrategyLatest,
+  StrategyStock,
   TurningPoint,
 } from "./types";
 
@@ -136,6 +138,24 @@ export const api = {
         reason: reason || null,
       })
       .then((r) => r.data);
+  },
+
+  getLatestStrategy(tradeDate?: string): Promise<StrategyLatest> {
+    return http.get<StrategyLatest>("/strategy/100004/latest", {
+      params: { trade_date: tradeDate || undefined },
+    }).then((r) => ({
+      ...r.data,
+      open_signals: asArray(r.data.open_signals),
+      add_signals: asArray(r.data.add_signals),
+      sell_signals: asArray(r.data.sell_signals),
+    }));
+  },
+
+  getStockStrategy(code: string): Promise<StrategyStock> {
+    return http.get<StrategyStock>(`/strategy/100004/stocks/${encodeURIComponent(code)}`).then((r) => ({
+      ...r.data,
+      history: asArray(r.data.history),
+    }));
   },
 };
 

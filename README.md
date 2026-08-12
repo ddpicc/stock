@@ -18,7 +18,7 @@
 |---|---|
 | 后端 | Python · FastAPI · SQLAlchemy |
 | 前端 | React · Vite · TypeScript |
-| 数据库 | PostgreSQL（部署在 Zeabur） |
+| 数据库 | SQLite（本地文件） |
 | 数据源 | TickFlow · Tushare |
 
 ## 目录结构
@@ -36,7 +36,7 @@ stock/
 
 - Python 3.10+（系统自带 3.9 不够，需自行安装更高版本）
 - Node.js 18+
-- PostgreSQL 数据库（使用 Zeabur 提供的实例）
+- SQLite（无需单独安装数据库服务）
 
 ## 快速开始
 
@@ -53,8 +53,8 @@ alembic upgrade head
 编辑 `backend/.env`：
 
 ```bash
-# Zeabur postgres 连接串，注意驱动用 psycopg（不是 psycopg2）
-DATABASE_URL=postgresql+psycopg://用户名:密码@主机:端口/数据库名
+# SQLite 数据库文件（相对 backend/ 目录）
+DATABASE_URL=sqlite+pysqlite:///./stock.db
 
 # TickFlow API key，注册后从 https://tickflow.org 获取（以 tk_ 开头）
 TICKFLOW_API_KEY=tk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

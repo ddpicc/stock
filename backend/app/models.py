@@ -45,6 +45,12 @@ class Stock(Base):
         back_populates="stock"
     )
     scan_results: Mapped[List["ScanResult"]] = relationship(back_populates="stock")
+    strategy_signals: Mapped[List["StrategySignal"]] = relationship(
+        back_populates="stock"
+    )
+    strategy_states: Mapped[List["StrategyState"]] = relationship(
+        back_populates="stock"
+    )
 
 
 class DailyBar(Base):
@@ -226,3 +232,94 @@ class ScanResult(Base):
 
     run: Mapped["ScanRun"] = relationship(back_populates="results")
     stock: Mapped["Stock"] = relationship(back_populates="scan_results")
+
+
+class StrategyRun(Base):
+    """One independent 100004-v1 market-wide strategy execution."""
+
+    __tablename__ = "strategy_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "trade_date", "algorithm_version", name="uq_strategy_run_trade_date_version"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trade_date: Mapped[date] = mapped_column(Date, index=True)
+    algorithm_version: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    open_count: Mapped[int] = mapped_column(Integer, default=0)
+    add_count: Mapped[int] = mapped_column(Integer, default=0)
+    reduce_count: Mapped[int] = mapped_column(Integer, default=0)
+    close_count: Mapped[int] = mapped_column(Integer, default=0)
+    hold_count: Mapped[int] = mapped_column(Integer, default=0)
+    unavailable_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    signals: Mapped[List["StrategySignal"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class StrategySignal(Base):
+    """One stock's explainable 100004-v1 result within a strategy run."""
+
+    __tablename__ = "strategy_signals"
+    __table_args__ = (
+        UniqueConstraint("run_id", "stock_code", name="uq_strategy_signal_run_stock"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("strategy_runs.id", ondelete="CASCADE"), index=True
+    )
+    stock_code: Mapped[str] = mapped_column(ForeignKey("stocks.code"), index=True)
+    stock_name: Mapped[str] = mapped_column(String(64), default="")
+    market: Mapped[str] = mapped_column(String(16), default="")
+    trade_date: Mapped[date] = mapped_column(Date, index=True)
+    algorithm_version: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(16), default="unavailable", index=True)
+    position_delta: Mapped[float] = mapped_column(Float, default=0)
+    position_after: Mapped[float] = mapped_column(Float, default=0)
+    average_cost_after: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    entry_level: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sell_rule: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    environment_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    run: Mapped["StrategyRun"] = relationship(back_populates="signals")
+    stock: Mapped["Stock"] = relationship(back_populates="strategy_signals")
+
+
+class StrategyState(Base):
+    """Latest simulated state for one stock and one independent strategy version."""
+
+    __tablename__ = "strategy_states"
+    __table_args__ = (
+        UniqueConstraint("stock_code", "algorithm_version", name="uq_strategy_state_stock_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    stock_code: Mapped[str] = mapped_column(ForeignKey("stocks.code"), index=True)
+    algorithm_version: Mapped[str] = mapped_column(String(64), index=True)
+    state_date: Mapped[date] = mapped_column(Date, index=True)
+    position: Mapped[float] = mapped_column(Float, default=0)
+    average_cost: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    cooldown_remaining: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_buy_dates: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    stock: Mapped["Stock"] = relationship(back_populates="strategy_states")

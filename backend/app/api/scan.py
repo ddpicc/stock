@@ -126,10 +126,16 @@ def latest_scan(
                 macd_both_signal_results=[],
             )
         rows = scanner.top_results(db, run.id, limit)
-        macd_rows = scanner.macd_buy_results(db, run.id, limit)
-        macd_active_rows = scanner.macd_buy_active_results(db, run.id, limit)
-        macd_turning_up_rows = scanner.macd_turning_up_results(db, run.id, limit)
-        macd_both_signal_rows = scanner.macd_both_signal_results(db, run.id, limit)
+        # No scored rows means all derived signal sets are necessarily empty.
+        # Besides avoiding needless queries this keeps fallback reads resilient
+        # when a historical run has no attached result rows.
+        if rows:
+            macd_rows = scanner.macd_buy_results(db, run.id, limit)
+            macd_active_rows = scanner.macd_buy_active_results(db, run.id, limit)
+            macd_turning_up_rows = scanner.macd_turning_up_results(db, run.id, limit)
+            macd_both_signal_rows = scanner.macd_both_signal_results(db, run.id, limit)
+        else:
+            macd_rows = macd_active_rows = macd_turning_up_rows = macd_both_signal_rows = []
         return schemas.ScanLatestOut(
             requested_trade_date=target_date,
             resolved_trade_date=run.trade_date,

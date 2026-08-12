@@ -20,8 +20,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("scan_runs") as batch:
-        batch.add_column(
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("scan_runs")}
+    if "macd_both_signal_count" not in columns:
+        op.add_column(
+            "scan_runs",
             sa.Column(
                 "macd_both_signal_count",
                 sa.Integer(),

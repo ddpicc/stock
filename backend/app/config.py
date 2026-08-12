@@ -35,13 +35,14 @@ def _normalize_database_url(url: str) -> str:
 class Settings:
     """Runtime settings, populated from the environment."""
 
-    # PostgreSQL connection string.
-    # Example: postgresql+psycopg://stock:stock@localhost:5432/stock
+    # SQLite is the default local database.  PostgreSQL URLs remain supported
+    # for deployments that explicitly configure one.
+    # Example: sqlite+pysqlite:///./stock.db
     database_url: str = field(
         default_factory=lambda: _normalize_database_url(
             _env(
                 "DATABASE_URL",
-                "postgresql+psycopg://stock:stock@localhost:5432/stock",
+                "sqlite+pysqlite:///./stock.db",
             )
         )
     )
@@ -92,6 +93,15 @@ class Settings:
 
     scan_top_limit: int = field(
         default_factory=lambda: int(_env("SCAN_TOP_LIMIT", "20"))
+    )
+
+    # Tushare occasionally closes a connection during full-market batch scans.
+    # Retry only transient request failures before marking an entire run failed.
+    tushare_retry_attempts: int = field(
+        default_factory=lambda: int(_env("TUSHARE_RETRY_ATTEMPTS", "3"))
+    )
+    tushare_retry_base_seconds: float = field(
+        default_factory=lambda: float(_env("TUSHARE_RETRY_BASE_SECONDS", "1"))
     )
 
     # Comma-separated list of allowed CORS origins.

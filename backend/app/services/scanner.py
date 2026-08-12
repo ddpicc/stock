@@ -387,6 +387,21 @@ def execute_scan(
                 db.commit()
                 db.refresh(run)
 
+        # 100004-v1 consumes the same assembled OHLCV bundles, so a user
+        # initiated market scan produces both algorithm results without a
+        # second full-market Tushare pull.
+        from app.services import trend_strategy
+
+        strategy_run = trend_strategy.run_for_bundles(
+            db, run.trade_date, bundles, stock_map
+        )
+        if strategy_run.status != "done":
+            logger.error(
+                "100004 strategy scan failed alongside market scan: run=%s error=%s",
+                strategy_run.id,
+                strategy_run.error,
+            )
+
         run.status = "done"
         # 跑完但无任何有效评分（success_count==0，典型是当日行情/资金流尚未对齐）
         # 标记为 zero_effective，状态仍为 done，但前端查看时应提示而非展示空结果
@@ -440,13 +455,31 @@ def _build_scan_inputs(trade_dates: list[date]) -> list[ScanInputBundle]:
     flow_by_stock: dict[str, dict[date, float]] = defaultdict(dict)
 
     for trade_date in trade_dates:
-        for row in tushare_client.get_daily_by_trade_date(trade_date):
+        # One intermittently unavailable historical endpoint must not discard
+        # the entire market run.  Missing dates are handled per stock below
+        # through the existing aligned-row / minimum-history checks.
+        try:
+            daily_rows = tushare_client.get_daily_by_trade_date(trade_date)
+        except DataSourceError as exc:
+            logger.warning("skip daily bars for %s: %s", trade_date, exc)
+            daily_rows = []
+        for row in daily_rows:
             if row["ts_code"] in stock_by_ts_code:
                 daily_by_stock[row["ts_code"]][trade_date] = row
-        for row in tushare_client.get_adj_factor_by_trade_date(trade_date):
+        try:
+            adj_rows = tushare_client.get_adj_factor_by_trade_date(trade_date)
+        except DataSourceError as exc:
+            logger.warning("skip adjustment factors for %s: %s", trade_date, exc)
+            adj_rows = []
+        for row in adj_rows:
             if row["ts_code"] in stock_by_ts_code:
                 adj_by_stock[row["ts_code"]][trade_date] = row["adj_factor"]
-        for row in tushare_client.get_money_flow_by_trade_date(trade_date):
+        try:
+            flow_rows = tushare_client.get_money_flow_by_trade_date(trade_date)
+        except DataSourceError as exc:
+            logger.warning("skip money flow for %s: %s", trade_date, exc)
+            flow_rows = []
+        for row in flow_rows:
             if row["ts_code"] in stock_by_ts_code:
                 flow_by_stock[row["ts_code"]][trade_date] = row["net_amount"]
 

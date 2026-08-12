@@ -215,3 +215,51 @@ export interface ScanTrigger {
 export interface ScanTradeDates {
   trade_dates: string[];
 }
+
+export type StrategyAction = "open" | "add" | "hold" | "reduce" | "close" | "unavailable";
+
+export interface StrategySignal {
+  code: string;
+  name: string;
+  market: string;
+  trade_date: string;
+  algorithm_version: string;
+  action: StrategyAction;
+  position_delta: number;
+  position_after: number;
+  average_cost_after: number | null;
+  entry_level: number | null;
+  sell_rule: string | null;
+  environment_allowed: boolean;
+  details: Record<string, unknown>;
+}
+
+export interface StrategyRun {
+  id: number;
+  trade_date: string;
+  algorithm_version: string;
+  status: ScanRunStatus;
+  total: number;
+  success_count: number;
+  open_count: number;
+  add_count: number;
+  reduce_count: number;
+  close_count: number;
+  hold_count: number;
+  unavailable_count: number;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+}
+
+export interface StrategyLatest {
+  run: StrategyRun | null;
+  open_signals: StrategySignal[];
+  add_signals: StrategySignal[];
+  sell_signals: StrategySignal[];
+}
+
+export interface StrategyStock {
+  latest: StrategySignal | null;
+  history: StrategySignal[];
+}

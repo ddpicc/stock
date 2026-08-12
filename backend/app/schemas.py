@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class HealthOut(BaseModel):
@@ -186,6 +186,17 @@ class ScanRunOut(BaseModel):
     finished_at: datetime | None = None
     error: str | None = None
 
+    @field_validator(
+        "macd_buy_triggered_count",
+        "macd_buy_active_count",
+        "macd_turning_up_count",
+        "macd_both_signal_count",
+        mode="before",
+    )
+    @classmethod
+    def _zero_missing_signal_counts(cls, value: int | None) -> int:
+        return 0 if value is None else value
+
 
 class ScanResultOut(BaseModel):
     code: str
@@ -218,3 +229,54 @@ class ScanLatestOut(BaseModel):
 
 class ScanTradeDatesOut(BaseModel):
     trade_dates: list[date]
+
+
+StrategyAction = Literal["open", "add", "hold", "reduce", "close", "unavailable"]
+
+
+class StrategyRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trade_date: date
+    algorithm_version: str
+    status: str
+    total: int
+    success_count: int
+    open_count: int
+    add_count: int
+    reduce_count: int
+    close_count: int
+    hold_count: int
+    unavailable_count: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    error: str | None = None
+
+
+class StrategySignalOut(BaseModel):
+    code: str
+    name: str
+    market: str
+    trade_date: date
+    algorithm_version: str
+    action: StrategyAction
+    position_delta: float
+    position_after: float
+    average_cost_after: float | None = None
+    entry_level: int | None = None
+    sell_rule: str | None = None
+    environment_allowed: bool
+    details: dict = Field(default_factory=dict)
+
+
+class StrategyLatestOut(BaseModel):
+    run: StrategyRunOut | None = None
+    open_signals: list[StrategySignalOut] = Field(default_factory=list)
+    add_signals: list[StrategySignalOut] = Field(default_factory=list)
+    sell_signals: list[StrategySignalOut] = Field(default_factory=list)
+
+
+class StrategyStockOut(BaseModel):
+    latest: StrategySignalOut | None = None
+    history: list[StrategySignalOut] = Field(default_factory=list)

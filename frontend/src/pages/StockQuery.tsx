@@ -6,6 +6,7 @@ import type {
   ScoreResult,
   ScanReturnState,
   Stock,
+  StrategySignal,
 } from "../api/types";
 import KLineChart, { ScoreTrendKLine } from "../components/KLineChart";
 // 实时 MACD 图表暂时隐藏，恢复请取消下行注释
@@ -17,6 +18,7 @@ export default function StockQuery() {
   const [keyword, setKeyword] = useState("");
   const [suggestions, setSuggestions] = useState<Stock[]>([]);
   const [result, setResult] = useState<ScoreResult | null>(null);
+  const [strategySignal, setStrategySignal] = useState<StrategySignal | null>(null);
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
@@ -60,6 +62,7 @@ export default function StockQuery() {
   function onKeywordChange(value: string) {
     setKeyword(value);
     setResult(null);
+    setStrategySignal(null);
     setError("");
   }
 
@@ -74,9 +77,14 @@ export default function StockQuery() {
     setError("");
     setResult(null);
     setSuggestions([]);
-    api
-      .getScore(code)
-      .then((r) => setResult(r))
+    Promise.all([
+      api.getScore(code),
+      api.getStockStrategy(code).catch(() => null),
+    ])
+      .then(([scoreResult, strategyResult]) => {
+        setResult(scoreResult);
+        setStrategySignal(strategyResult?.latest ?? null);
+      })
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
   }
@@ -212,12 +220,49 @@ export default function StockQuery() {
           </div>
 
           <OpenPositionSignalSection signal={result.open_position_signal} />
+          <StrategySignalSection signal={strategySignal} />
           <MarketDataSection result={result} />
           {/* 实时 MACD 图表暂时隐藏，恢复请取消下面这行的注释
           <RealtimeMacdChart code={result.code} /> */}
         </section>
       )}
     </main>
+  );
+}
+
+function StrategySignalSection({ signal }: { signal: StrategySignal | null }) {
+  if (!signal) return null;
+  const labels: Record<StrategySignal["action"], string> = {
+    open: "首次/重新建仓",
+    add: "策略加仓",
+    hold: "策略持有",
+    reduce: "策略减仓",
+    close: "策略清仓",
+    unavailable: "数据不足",
+  };
+  const isNewEntry = signal.action === "open";
+  return (
+    <section className="signal-panel panel">
+      <div className="section-head signal-head">
+        <div>
+          <h3>100004 多头趋势策略</h3>
+          <p className="muted">独立于 100002-v1 评分的日线策略模拟状态</p>
+        </div>
+        <span className={`price-change ${isNewEntry ? "signal-active-pill" : "signal-inactive-pill"}`}>
+          {labels[signal.action]}
+        </span>
+      </div>
+      <div className="signal-grid">
+        <Metric compact label="策略仓位" value={`${(signal.position_after * 100).toFixed(0)}%`} />
+        <Metric compact label="本次仓位变化" value={`${signal.position_delta >= 0 ? "+" : ""}${(signal.position_delta * 100).toFixed(0)}%`} />
+        <Metric compact label="触发等级 / 卖出规则" value={signal.entry_level ? `L${signal.entry_level}` : signal.sell_rule ?? "--"} />
+      </div>
+      <p className="helper-text history-note">
+        {isNewEntry
+          ? "这是空仓用户可参考的首次/重新建仓信号；仍需自行判断风险。"
+          : "该动作依赖策略历史模拟仓位与成本，不等同于空仓用户现在的买入建议，也不是您的真实持仓。"}
+      </p>
+    </section>
   );
 }
 

@@ -15,7 +15,10 @@ COPY --from=builder /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-RUN addgroup --system app && adduser --system --ingroup app app
+# SQLite lives on Zeabur's mounted /data volume.  Create it before switching
+# to the unprivileged runtime user so Alembic and the app can write stock.db.
+RUN addgroup --system app && adduser --system --ingroup app app && \
+    mkdir -p /data && chown app:app /data
 USER app
 EXPOSE 8080
 # Apply pending DB migrations before starting the app, so schema stays in sync

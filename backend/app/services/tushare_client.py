@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from app.config import settings
@@ -84,6 +85,35 @@ def _get_pro():
     except ImportError as exc:
         raise DataSourceConfigurationError("未安装 Tushare") from exc
     return ts.pro_api(settings.tushare_token)
+
+
+def _query_pro(api_name: str, **params):
+    """Call a Tushare endpoint with bounded exponential retry.
+
+    Full-market scans issue many independent daily requests.  A transient
+    remote disconnect must not discard an otherwise valid scan run.
+    """
+    attempts = max(1, settings.tushare_retry_attempts)
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return getattr(_get_pro(), api_name)(**params)
+        except Exception as exc:  # Tushare wraps network errors inconsistently.
+            last_error = exc
+            if attempt + 1 >= attempts:
+                break
+            delay = settings.tushare_retry_base_seconds * (2**attempt)
+            logger.warning(
+                "Tushare %s request failed (attempt %s/%s); retrying in %.1fs: %s",
+                api_name,
+                attempt + 1,
+                attempts,
+                delay,
+                type(exc).__name__,
+            )
+            time.sleep(delay)
+    assert last_error is not None
+    raise last_error
 
 
 def _normalize_daily_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -257,7 +287,7 @@ def search_stocks(keyword: str, limit: int = 20) -> list[dict[str, Any]]:
 def get_trade_dates(start: date, end: date) -> list[date]:
     """Return open trading dates in ascending order."""
     try:
-        frame = _get_pro().trade_cal(
+        frame = _query_pro("trade_cal",
             exchange="",
             start_date=start.strftime("%Y%m%d"),
             end_date=end.strftime("%Y%m%d"),
@@ -279,7 +309,7 @@ def get_trade_dates(start: date, end: date) -> list[date]:
 def get_daily_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
     """Return normalized full-market daily bars for one trading date."""
     try:
-        frame = _get_pro().daily(
+        frame = _query_pro("daily",
             trade_date=trade_date.strftime("%Y%m%d"),
             fields="ts_code,trade_date,open,high,low,close,vol,amount",
         )
@@ -294,7 +324,7 @@ def get_daily_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
 def get_daily_history(ts_code: str, start_date: date, end_date: date) -> list[dict[str, Any]]:
     """Return normalized daily bars for one stock over a date range."""
     try:
-        frame = _get_pro().daily(
+        frame = _query_pro("daily",
             ts_code=to_ts_code(ts_code),
             start_date=start_date.strftime("%Y%m%d"),
             end_date=end_date.strftime("%Y%m%d"),
@@ -313,7 +343,7 @@ def get_daily_history(ts_code: str, start_date: date, end_date: date) -> list[di
 def get_adj_factor_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
     """Return full-market adjustment factors for one trading date."""
     try:
-        frame = _get_pro().adj_factor(
+        frame = _query_pro("adj_factor",
             trade_date=trade_date.strftime("%Y%m%d"),
             fields="ts_code,trade_date,adj_factor",
         )
@@ -328,7 +358,7 @@ def get_adj_factor_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
 def get_adj_factor_history(ts_code: str, start_date: date, end_date: date) -> list[dict[str, Any]]:
     """Return normalized adjustment factors for one stock over a date range."""
     try:
-        frame = _get_pro().adj_factor(
+        frame = _query_pro("adj_factor",
             ts_code=to_ts_code(ts_code),
             start_date=start_date.strftime("%Y%m%d"),
             end_date=end_date.strftime("%Y%m%d"),
@@ -347,7 +377,7 @@ def get_adj_factor_history(ts_code: str, start_date: date, end_date: date) -> li
 def get_money_flow_by_trade_date(trade_date: date) -> list[dict[str, Any]]:
     """Return normalized full-market main-fund flow rows for one trading date."""
     try:
-        frame = _get_pro().moneyflow(
+        frame = _query_pro("moneyflow",
             trade_date=trade_date.strftime("%Y%m%d"),
             fields=(
                 "ts_code,trade_date,net_mf_amount,buy_lg_amount,buy_elg_amount,"

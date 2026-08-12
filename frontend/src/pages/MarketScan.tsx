@@ -8,6 +8,8 @@ import type {
   ScanReturnState,
   ScanRun,
   ScanRunStatus,
+  StrategyLatest,
+  StrategySignal,
 } from "../api/types";
 import ScoreBadge from "../components/ScoreBadge";
 
@@ -56,6 +58,7 @@ export default function MarketScan() {
   const navigate = useNavigate();
   const location = useLocation();
   const [data, setData] = useState<ScanLatest | null>(null);
+  const [strategyData, setStrategyData] = useState<StrategyLatest | null>(null);
   const [loading, setLoading] = useState(true);
   const [tradeDatesLoading, setTradeDatesLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -142,6 +145,10 @@ export default function MarketScan() {
           setSelectedDate(payloadDate);
         }
         rememberSnapshot(snapshotForDate(payloadDate ?? tradeDate ?? selectedDate, payload));
+        void api
+          .getLatestStrategy(payloadDate ?? tradeDate)
+          .then(setStrategyData)
+          .catch(() => setStrategyData(null));
         return payload;
       })
       .catch((e) => setError(errMsg(e)))
@@ -401,7 +408,7 @@ export default function MarketScan() {
       });
   }
 
-  function openStock(row: ScanResult) {
+  function openStock(row: { code: string; trade_date: string }) {
     const scanDate = row.trade_date || selectedDate;
     if (!scanDate) return;
     const scanContext = snapshotForDate(scanDate);
@@ -456,6 +463,25 @@ export default function MarketScan() {
           </tbody>
           </table>
         </div>
+      </div>
+    );
+  }
+
+  function renderStrategyTable(rows: StrategySignal[], keyPrefix: string) {
+    return (
+      <div className="table-scroll">
+        <table className="scan-table">
+          <thead><tr><th>股票</th><th>动作</th><th>策略仓位</th><th>变化</th><th>规则</th></tr></thead>
+          <tbody>{rows.map((row) => (
+            <tr key={`${keyPrefix}-${row.code}`} className="scan-row-link" onClick={() => openStock(row)}>
+              <td><strong className="scan-row-title">{row.name || row.code}</strong><span className="stock-code">{row.code}</span></td>
+              <td>{row.action === "open" ? "首次/重新建仓" : row.action === "add" ? "策略加仓" : row.action === "close" ? "策略清仓" : "策略减仓"}</td>
+              <td>{(row.position_after * 100).toFixed(0)}%</td>
+              <td>{`${row.position_delta >= 0 ? "+" : ""}${(row.position_delta * 100).toFixed(0)}%`}</td>
+              <td>{row.entry_level ? `L${row.entry_level}` : row.sell_rule ?? "--"}</td>
+            </tr>
+          ))}</tbody>
+        </table>
       </div>
     );
   }
@@ -643,6 +669,28 @@ export default function MarketScan() {
       </CollapsibleScanSection>
 
       <CollapsibleScanSection
+        title="100004 首次/重新建仓"
+        subtitle="仅此类信号可作为空仓用户的新的入场参考；其他策略动作依赖模拟历史仓位。"
+        count={strategyData?.open_signals.length}
+        loading={loading}
+        emptyHint="该日暂无 100004 首次/重新建仓信号"
+        highlight
+        defaultOpen
+      >
+        {renderStrategyTable(strategyData?.open_signals ?? [], "strategy-open")}
+      </CollapsibleScanSection>
+
+      <CollapsibleScanSection
+        title="100004 策略卖出"
+        subtitle="减仓或清仓仅适用于按该策略已建立模拟仓位的状态，不是空仓用户的买入建议。"
+        count={strategyData?.sell_signals.length}
+        loading={loading}
+        emptyHint="该日暂无 100004 策略卖出信号"
+      >
+        {renderStrategyTable(strategyData?.sell_signals ?? [], "strategy-sell")}
+      </CollapsibleScanSection>
+
+      <CollapsibleScanSection
         title="评分结果"
         subtitle={
           activeRun && isActiveScanStatus(activeRun.status)
@@ -751,4 +799,3 @@ function CollapsibleScanSection({
     </section>
   );
 }
-
