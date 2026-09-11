@@ -189,6 +189,7 @@ export interface ScanLatest {
   macd_buy_active_results: ScanResult[];
   macd_turning_up_results: ScanResult[];
   macd_both_signal_results: ScanResult[];
+  macd_both_open_results: ScanResult[];
 }
 
 export interface ScanRestoreSnapshot {

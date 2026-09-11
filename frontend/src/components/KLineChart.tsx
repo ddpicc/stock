@@ -63,7 +63,11 @@ export default function KLineChart({
     const chart = init(containerRef.current, { styles: A_STOCK_STYLES });
     chartRef.current = chart;
     // 主图叠加均线；isStack=true 表示在蜡烛图同 pane 叠加
-    chart?.createIndicator("MA", true, { id: CANDLE_PANE_ID });
+    chart?.createIndicator("MA", true, {
+      id: CANDLE_PANE_ID,
+      // Keep the latest candle/MA labels away from the top tooltip and price ticks.
+      gap: { top: 0.3, bottom: 0.1 },
+    });
     // 成交量独立副图
     chart?.createIndicator("VOL");
 

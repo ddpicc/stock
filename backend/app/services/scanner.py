@@ -7,13 +7,14 @@ from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 
-from sqlalchemy import desc
+from sqlalchemy import and_, desc
 from sqlalchemy.orm import Session
 
+from app.algorithm.trend_trading_100004 import ALGORITHM_VERSION as TREND_STRATEGY_ALGORITHM_VERSION
 from app.algorithm.engine import DailyInput, ScoringInput
 from app.algorithm.turning_points import detect_daily_turning_points
 from app.config import settings
-from app.models import ScanResult, ScanRun, Stock
+from app.models import ScanResult, ScanRun, Stock, StrategyRun, StrategySignal
 from app.services import factor, market_data, tushare_client
 from app.services.errors import (
     DataIncompleteError,
@@ -134,6 +135,38 @@ def macd_both_signal_results(db: Session, run_id: int, limit: int) -> list[ScanR
             ScanResult.status == "scored",
             ScanResult.macd_buy_triggered_today.is_(True),
             ScanResult.macd_turning_up.is_(True),
+        )
+        .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
+        .limit(limit)
+        .all()
+    )
+
+
+def macd_both_open_results(db: Session, run_id: int, limit: int) -> list[ScanResult]:
+    """Return the true same-day intersection with 100004 first/re-entry opens."""
+    scan_run = db.get(ScanRun, run_id)
+    if scan_run is None:
+        return []
+    return (
+        db.query(ScanResult)
+        .join(
+            StrategySignal,
+            and_(
+                StrategySignal.stock_code == ScanResult.stock_code,
+                StrategySignal.trade_date == scan_run.trade_date,
+                StrategySignal.algorithm_version == TREND_STRATEGY_ALGORITHM_VERSION,
+                StrategySignal.action == "open",
+            ),
+        )
+        .join(StrategyRun, StrategyRun.id == StrategySignal.run_id)
+        .filter(
+            ScanResult.run_id == run_id,
+            ScanResult.status == "scored",
+            ScanResult.macd_buy_triggered_today.is_(True),
+            ScanResult.macd_turning_up.is_(True),
+            StrategyRun.trade_date == scan_run.trade_date,
+            StrategyRun.algorithm_version == TREND_STRATEGY_ALGORITHM_VERSION,
+            StrategyRun.status == "done",
         )
         .order_by(desc(ScanResult.score), ScanResult.stock_code.asc())
         .limit(limit)

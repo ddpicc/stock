@@ -12,6 +12,7 @@ from app.models import StrategySignal
 from app.services import trend_strategy
 
 router = APIRouter(prefix="/strategy/100004", tags=["strategy-100004"])
+DISPLAY_SIGNAL_LIMIT = 20
 
 
 @router.post("/run", response_model=schemas.StrategyRunOut, dependencies=[Depends(require_scan_token)])
@@ -31,15 +32,21 @@ def latest_strategy(
     run = trend_strategy.completed_run_for_date(db, trade_date)
     if run is None:
         return schemas.StrategyLatestOut()
+    sell_rows = [
+        row
+        for action in ("reduce", "close")
+        for row in trend_strategy.latest_signals(db, run.id, action)
+    ][:DISPLAY_SIGNAL_LIMIT]
     return schemas.StrategyLatestOut(
         run=schemas.StrategyRunOut.model_validate(run),
-        open_signals=[_signal_out(row) for row in trend_strategy.latest_signals(db, run.id, "open")],
-        add_signals=[_signal_out(row) for row in trend_strategy.latest_signals(db, run.id, "add")],
-        sell_signals=[
+        open_signals=[
             _signal_out(row)
-            for action in ("reduce", "close")
-            for row in trend_strategy.latest_signals(db, run.id, action)
+            for row in trend_strategy.latest_signals(
+                db, run.id, "open", limit=DISPLAY_SIGNAL_LIMIT
+            )
         ],
+        add_signals=[_signal_out(row) for row in trend_strategy.latest_signals(db, run.id, "add")],
+        sell_signals=[_signal_out(row) for row in sell_rows],
     )
 
 

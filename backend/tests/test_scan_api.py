@@ -12,7 +12,7 @@ from app.config import settings
 from app.database import Base
 from app.deps import get_db
 from app.main import app
-from app.models import ScanResult, ScanRun
+from app.models import ScanResult, ScanRun, StrategyRun, StrategySignal
 from app.services.errors import ScanAlreadyRunningError
 
 
@@ -299,9 +299,32 @@ def test_latest_scan_returns_top_results(monkeypatch):
                     slope=0.2,
                     macd_buy_triggered_today=True,
                     macd_buy_active=True,
+                    macd_turning_up=True,
                     macd_buy_recent_trigger_date=date(2026, 6, 25),
                 ),
             ]
+        )
+        strategy_run = StrategyRun(
+            trade_date=run.trade_date,
+            algorithm_version="100004-v1",
+            status="done",
+            total=2,
+            success_count=2,
+            open_count=1,
+        )
+        db.add(strategy_run)
+        db.flush()
+        db.add(
+            StrategySignal(
+                run_id=strategy_run.id,
+                stock_code="600519",
+                stock_name="贵州茅台",
+                market="主板",
+                trade_date=run.trade_date,
+                algorithm_version="100004-v1",
+                action="open",
+                environment_allowed=True,
+            )
         )
         db.commit()
 
@@ -322,6 +345,8 @@ def test_latest_scan_returns_top_results(monkeypatch):
     assert body["run"]["macd_buy_active_count"] == 1
     assert [item["code"] for item in body["results"]] == ["600519", "000001"]
     assert [item["code"] for item in body["macd_buy_results"]] == ["600519"]
+    assert [item["code"] for item in body["macd_both_signal_results"]] == ["600519"]
+    assert [item["code"] for item in body["macd_both_open_results"]] == ["600519"]
 
 
 def test_latest_scan_can_filter_by_trade_date(monkeypatch):

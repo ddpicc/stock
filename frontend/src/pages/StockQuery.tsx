@@ -245,7 +245,7 @@ function StrategySignalSection({ signal }: { signal: StrategySignal | null }) {
     <section className="signal-panel panel">
       <div className="section-head signal-head">
         <div>
-          <h3>100004 多头趋势策略</h3>
+          <h3>均线多头</h3>
           <p className="muted">独立于 100002-v1 评分的日线策略模拟状态</p>
         </div>
         <span className={`price-change ${isNewEntry ? "signal-active-pill" : "signal-inactive-pill"}`}>

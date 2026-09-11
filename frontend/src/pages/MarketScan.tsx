@@ -623,18 +623,34 @@ export default function MarketScan() {
           }
         />
         <Metric
-          label="MACD买入触发"
-          value={visibleRun ? String(visibleRun.macd_buy_triggered_count) : "--"}
-        />
-        <Metric
           label="MACD红色↑拐点"
           value={visibleRun ? String(visibleRun.macd_turning_up_count) : "--"}
+        />
+        <Metric
+          label="均线多头首次建仓"
+          value={strategyData?.run ? String(strategyData.run.open_count) : "--"}
+        />
+        <Metric
+          label="MACD买入触发"
+          value={visibleRun ? String(visibleRun.macd_buy_triggered_count) : "--"}
         />
         <Metric
           label="买入+拐点双重"
           value={visibleRun ? String(visibleRun.macd_both_signal_count) : "--"}
         />
       </section>
+
+      <CollapsibleScanSection
+        title="均线多头+MACD红箭头买入"
+        subtitle="同时满足买入信号+红色↑拐点，以及均线多头首次/重新建仓的股票"
+        count={data?.macd_both_open_results.length}
+        loading={loading}
+        emptyHint="该交易日暂无均线多头+MACD红箭头买入股票"
+        highlight
+        defaultOpen
+      >
+        {renderResultTable(data?.macd_both_open_results ?? [], "macd-both-open")}
+      </CollapsibleScanSection>
 
       <CollapsibleScanSection
         title="买入信号 + 红色↑拐点（双重）"
@@ -669,11 +685,11 @@ export default function MarketScan() {
       </CollapsibleScanSection>
 
       <CollapsibleScanSection
-        title="100004 首次/重新建仓"
+        title="均线多头 首次/重新建仓"
         subtitle="仅此类信号可作为空仓用户的新的入场参考；其他策略动作依赖模拟历史仓位。"
         count={strategyData?.open_signals.length}
         loading={loading}
-        emptyHint="该日暂无 100004 首次/重新建仓信号"
+        emptyHint="该日暂无均线多头首次/重新建仓信号"
         highlight
         defaultOpen
       >
@@ -681,17 +697,17 @@ export default function MarketScan() {
       </CollapsibleScanSection>
 
       <CollapsibleScanSection
-        title="100004 策略卖出"
+        title="均线多头 策略卖出"
         subtitle="减仓或清仓仅适用于按该策略已建立模拟仓位的状态，不是空仓用户的买入建议。"
         count={strategyData?.sell_signals.length}
         loading={loading}
-        emptyHint="该日暂无 100004 策略卖出信号"
+        emptyHint="该日暂无均线多头策略卖出信号"
       >
         {renderStrategyTable(strategyData?.sell_signals ?? [], "strategy-sell")}
       </CollapsibleScanSection>
 
       <CollapsibleScanSection
-        title="评分结果"
+        title="趋势动能量化模型"
         subtitle={
           activeRun && isActiveScanStatus(activeRun.status)
             ? `${activeRun.status === "queued" ? "任务排队中" : "任务运行中"} · 交易日 ${activeRun.trade_date} · ${activeRun.algorithm_version}`

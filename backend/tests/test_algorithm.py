@@ -83,8 +83,8 @@ def test_momentum_uses_previous_ten_day_baseline_and_positive_daily_net_max():
 
 def test_slope_and_regime_rules():
     assert compute_slope([float(value) for value in range(1, 21)]) == pytest.approx(1)
-    up = make_rows(daily_return=0.004)
-    down = make_rows(daily_return=-0.004)
+    up = make_rows(daily_return=0.01)
+    down = make_rows(daily_return=-0.01)
     flat = make_rows(daily_return=0)
     assert classify_regime(up, 99)[0] == "single_side_up"
     assert classify_regime(down, 99)[0] == "structural_adjustment"

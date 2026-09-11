@@ -73,6 +73,9 @@ function normalizeScanLatest(payload: ScanLatest): ScanLatest {
     results: asArray<ScanResult>(payload.results),
     macd_buy_results: asArray<ScanResult>(payload.macd_buy_results),
     macd_buy_active_results: asArray<ScanResult>(payload.macd_buy_active_results),
+    macd_turning_up_results: asArray<ScanResult>(payload.macd_turning_up_results),
+    macd_both_signal_results: asArray<ScanResult>(payload.macd_both_signal_results),
+    macd_both_open_results: asArray<ScanResult>(payload.macd_both_open_results),
   };
 }
 

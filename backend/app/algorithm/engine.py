@@ -11,6 +11,13 @@ from app.config import settings
 
 Grade = Literal["quality", "watch", "weak"]
 
+# 100002-v1 regime thresholds. The user-selected aggressive profile delays
+# regime changes until both trend deterioration signals are clear.
+REGIME_RISK_PROFILE = "aggressive"
+AGGRESSIVE_ADJUSTMENT_MA20_SLOPE = -0.008
+AGGRESSIVE_ADJUSTMENT_PRICE_VS_MA20 = -0.05
+AGGRESSIVE_UPPER_MA20_SLOPE = 0.008
+
 
 class AlgorithmNotConfirmedError(RuntimeError):
     """Raised while the clarification document is not approved."""
@@ -313,14 +320,30 @@ def classify_regime(
 ) -> tuple[str, dict[str, float], float]:
     start_close = rows[end - 19].close
     return_20 = rows[end].close / start_close - 1.0 if start_close else 0.0
-    if return_20 > 0.05:
-        return "single_side_up", {"alpha": 0.5, "beta": 0.3, "gamma": 0.2}, return_20
-    if return_20 < -0.05:
+
+    # Use the selected risk profile's MA20 thresholds to classify the market
+    # regime. The adjustment branch requires both signals so a single noisy
+    # pullback does not immediately switch the scoring weights.
+    if end >= 20:
+        ma20 = _mean([row.close for row in rows[end - 19 : end + 1]])
+        previous_ma20 = _mean([row.close for row in rows[end - 20 : end]])
+        ma20_slope = (ma20 - previous_ma20) / previous_ma20 if previous_ma20 else 0.0
+        price_vs_ma20 = (rows[end].close - ma20) / ma20 if ma20 else 0.0
+    else:
+        ma20_slope = 0.0
+        price_vs_ma20 = 0.0
+
+    if (
+        ma20_slope < AGGRESSIVE_ADJUSTMENT_MA20_SLOPE
+        and price_vs_ma20 <= AGGRESSIVE_ADJUSTMENT_PRICE_VS_MA20
+    ):
         return (
             "structural_adjustment",
             {"alpha": 0.3, "beta": 0.2, "gamma": 0.5},
             return_20,
         )
+    if ma20_slope > AGGRESSIVE_UPPER_MA20_SLOPE:
+        return "single_side_up", {"alpha": 0.5, "beta": 0.3, "gamma": 0.2}, return_20
     return "range", {"alpha": 0.3, "beta": 0.5, "gamma": 0.2}, return_20
 
 

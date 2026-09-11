@@ -124,6 +124,7 @@ def latest_scan(
                 macd_buy_active_results=[],
                 macd_turning_up_results=[],
                 macd_both_signal_results=[],
+                macd_both_open_results=[],
             )
         rows = scanner.top_results(db, run.id, limit)
         # No scored rows means all derived signal sets are necessarily empty.
@@ -134,8 +135,10 @@ def latest_scan(
             macd_active_rows = scanner.macd_buy_active_results(db, run.id, limit)
             macd_turning_up_rows = scanner.macd_turning_up_results(db, run.id, limit)
             macd_both_signal_rows = scanner.macd_both_signal_results(db, run.id, limit)
+            macd_both_open_rows = scanner.macd_both_open_results(db, run.id, limit)
         else:
-            macd_rows = macd_active_rows = macd_turning_up_rows = macd_both_signal_rows = []
+            macd_rows = macd_active_rows = macd_turning_up_rows = []
+            macd_both_signal_rows = macd_both_open_rows = []
         return schemas.ScanLatestOut(
             requested_trade_date=target_date,
             resolved_trade_date=run.trade_date,
@@ -146,6 +149,7 @@ def latest_scan(
             macd_buy_active_results=[_result_out(row) for row in macd_active_rows],
             macd_turning_up_results=[_result_out(row) for row in macd_turning_up_rows],
             macd_both_signal_results=[_result_out(row) for row in macd_both_signal_rows],
+            macd_both_open_results=[_result_out(row) for row in macd_both_open_rows],
         )
     except SQLAlchemyError as exc:
         _raise_db_unavailable("latest market scan query", exc)

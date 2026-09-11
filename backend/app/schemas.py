@@ -225,6 +225,7 @@ class ScanLatestOut(BaseModel):
     macd_buy_active_results: list[ScanResultOut] = []
     macd_turning_up_results: list[ScanResultOut] = []
     macd_both_signal_results: list[ScanResultOut] = []
+    macd_both_open_results: list[ScanResultOut] = []
 
 
 class ScanTradeDatesOut(BaseModel):
