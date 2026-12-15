@@ -62,14 +62,16 @@ services:
     build:
       context: ./frontend
       args:
-        # Baked into the production bundle at build time. Point this at the
-        # backend's HOST port, since the browser reaches it from the host.
-        VITE_API_BASE_URL: http://localhost:8000/api
+        # Same-origin /api; nginx below proxies it to the backend container.
+        VITE_API_BASE_URL: /api
     container_name: stock-frontend
     depends_on:
       - backend
+    environment:
+      PORT: "3000"
+      BACKEND_URL: http://backend:8080
     ports:
-      # Host 5173 (matches the Vite dev server) -> serve's internal port 3000.
+      # Host 5173 (matches the Vite dev server) -> nginx internal port 3000.
       - "5173:3000"
     restart: unless-stopped
 
