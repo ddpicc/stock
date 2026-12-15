@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -217,7 +218,7 @@ class ScanRun(Base):
     # True 表示本次扫描虽正常跑完(status=done)，但无任何有效评分(success_count==0)，
     # 典型是当日行情/资金流尚未对齐。查看结果时应提示用户而非展示空列表。
     zero_effective: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     data_sources: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -257,14 +258,14 @@ class ScanResult(Base):
     momentum_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     slope: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     macd_buy_triggered_today: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     macd_buy_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     # 扫描交易日当天是否为 DIF 上行拐点（对应 K 线图上的红色 ↑ 标志）
     macd_turning_up: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     macd_buy_recent_trigger_date: Mapped[Optional[date]] = mapped_column(
         Date, nullable=True
