@@ -4,10 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import logging
+import threading
+import time
 from typing import Iterable, Sequence
 
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
+
+from app.config import settings
 
 from app.algorithm.recommendation_performance import (
     DEFAULT_ALPHA,
@@ -518,3 +522,136 @@ def build_performance(
         events=tuple(evaluated),
     )
     return summary, evaluated, evaluation_calendar
+
+
+_CACHE_LOCK = threading.Lock()
+_PERF_CACHE: dict[tuple, tuple[float, tuple]] = {}
+_CACHE_MAX_ENTRIES = 32
+
+
+def clear_performance_cache() -> None:
+    with _CACHE_LOCK:
+        _PERF_CACHE.clear()
+
+
+def _performance_data_version(db: Session) -> tuple[str, ...]:
+    """Cheap fingerprint that changes whenever scan/strategy/price data changes."""
+    scan = (
+        db.query(
+            func.max(ScanRun.id),
+            func.max(ScanRun.finished_at),
+            func.count(ScanRun.id),
+        )
+        .filter(ScanRun.status == "done")
+        .one()
+    )
+    strategy = (
+        db.query(
+            func.max(StrategyRun.id),
+            func.max(StrategyRun.finished_at),
+            func.count(StrategyRun.id),
+        )
+        .filter(StrategyRun.status == "done")
+        .one()
+    )
+    price = db.query(
+        func.max(PriceSyncDay.trade_date),
+        func.count(PriceSyncDay.trade_date),
+    ).one()
+    return tuple(str(value) for value in (*scan, *strategy, *price))
+
+
+def _cache_key(
+    start_date: date,
+    end_date: date,
+    algorithm: str | None,
+    signal_type: str | None,
+    composite: bool | None,
+    windows: Sequence[int],
+    alpha: float,
+    min_sample: int,
+    version: tuple[str, ...],
+) -> tuple:
+    return (
+        start_date,
+        end_date,
+        algorithm,
+        signal_type,
+        composite,
+        tuple(windows),
+        alpha,
+        min_sample,
+        version,
+    )
+
+
+def _copy_result(
+    result: tuple[PerformanceSummary, list[EventPerformance], list[date]]
+) -> tuple[PerformanceSummary, list[EventPerformance], list[date]]:
+    summary, events, calendar = result
+    return summary, list(events), list(calendar)
+
+
+def build_performance_cached(
+    db: Session,
+    start_date: date,
+    end_date: date,
+    *,
+    algorithm: str | None = None,
+    signal_type: str | None = None,
+    composite: bool | None = None,
+    windows: Sequence[int] = WINDOW_ORDER,
+    alpha: float = DEFAULT_ALPHA,
+    min_sample: int = 20,
+) -> tuple[PerformanceSummary, list[EventPerformance], list[date]]:
+    """Return a cached performance summary keyed by query + data version.
+
+    The first request for a query computes the full event set and warms the
+    cache; later requests are served from memory until the TTL expires or a new
+    scan/strategy/price date is stored.
+    """
+    ttl = max(0, settings.recommendation_cache_seconds)
+    version = _performance_data_version(db)
+    key = _cache_key(
+        start_date, end_date, algorithm, signal_type, composite,
+        windows, alpha, min_sample, version,
+    )
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _PERF_CACHE.get(key)
+        if entry is not None:
+            stored_at, result = entry
+            if ttl > 0 and now - stored_at < ttl:
+                return _copy_result(result)
+            _PERF_CACHE.pop(key, None)
+
+    result = build_performance(
+        db,
+        start_date,
+        end_date,
+        algorithm=algorithm,
+        signal_type=signal_type,
+        composite=composite,
+        windows=windows,
+        alpha=alpha,
+        min_sample=min_sample,
+    )
+    post_version = _performance_data_version(db)
+    post_key = _cache_key(
+        start_date, end_date, algorithm, signal_type, composite,
+        windows, alpha, min_sample, post_version,
+    )
+    stored_at = time.monotonic()
+    with _CACHE_LOCK:
+        for stale_key in [
+            item_key
+            for item_key, (item_stored_at, _) in _PERF_CACHE.items()
+            if ttl <= 0 or stored_at - item_stored_at >= ttl
+        ]:
+            _PERF_CACHE.pop(stale_key, None)
+        _PERF_CACHE[key] = (stored_at, result)
+        _PERF_CACHE[post_key] = (stored_at, result)
+        while len(_PERF_CACHE) > _CACHE_MAX_ENTRIES:
+            oldest = next(iter(_PERF_CACHE))
+            _PERF_CACHE.pop(oldest, None)
+    return _copy_result(result)

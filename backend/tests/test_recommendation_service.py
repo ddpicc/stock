@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app.algorithm.recommendation_performance import PerformanceSummary
 from app.database import Base
 from app.models import ScanResult, ScanRun, Stock, StrategyRun, StrategySignal
 from app.services import recommendation
@@ -166,3 +167,47 @@ def test_load_event_seeds_deduplicates_and_tags_composite() -> None:
         assert len(seeds) == 8
     finally:
         db.close()
+
+
+def test_performance_cache_hits_until_data_version_changes(monkeypatch) -> None:
+    recommendation.clear_performance_cache()
+    calls = []
+    versions = iter(
+        [
+            ("v1",), ("v1",),  # first call: before + after
+            ("v1",),           # second call: cache hit
+            ("v2",), ("v2",),  # third call: changed data, recompute
+        ]
+    )
+    monkeypatch.setattr(
+        recommendation,
+        "_performance_data_version",
+        lambda db: next(versions),
+    )
+
+    summary = PerformanceSummary(
+        groups=(),
+        alpha_iid=None,
+        alpha_nw=None,
+        delta_alpha=None,
+        alpha0=0.05,
+        min_sample=20,
+        events=(),
+    )
+
+    def fake_build(*args, **kwargs):
+        calls.append(1)
+        return summary, [], []
+
+    monkeypatch.setattr(recommendation, "build_performance", fake_build)
+    try:
+        from datetime import date
+
+        start = date(2026, 1, 1)
+        end = date(2026, 1, 31)
+        recommendation.build_performance_cached(None, start, end)
+        recommendation.build_performance_cached(None, start, end)
+        recommendation.build_performance_cached(None, start, end)
+        assert len(calls) == 2
+    finally:
+        recommendation.clear_performance_cache()

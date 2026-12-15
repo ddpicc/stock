@@ -95,6 +95,13 @@ class Settings:
         default_factory=lambda: int(_env("SCAN_TOP_LIMIT", "20"))
     )
 
+    # Recommendation performance summaries are expensive to recompute for the
+    # full historical scan set; keep a short-lived in-process cache keyed by
+    # query parameters and the underlying data version.
+    recommendation_cache_seconds: int = field(
+        default_factory=lambda: int(_env("RECOMMENDATION_CACHE_SECONDS", "3600"))
+    )
+
     # Tushare occasionally closes a connection during full-market batch scans.
     # Retry only transient request failures before marking an entire run failed.
     tushare_retry_attempts: int = field(

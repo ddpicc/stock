@@ -60,7 +60,7 @@ def summary(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="start_date 不能晚于 end_date",
         )
-    result, events, _ = recommendation.build_performance(
+    result, events, _ = recommendation.build_performance_cached(
         db,
         start,
         end,
@@ -146,7 +146,7 @@ def events(
 ) -> list[schemas.RecommendationEventOut]:
     end = end_date or date.today()
     start = start_date or end - timedelta(days=30)
-    _, evaluated, _ = recommendation.build_performance(
+    _, evaluated, _ = recommendation.build_performance_cached(
         db,
         start,
         end,
@@ -178,7 +178,7 @@ def event_detail(
         trade_date = date.fromisoformat(parts[-1])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="event_id 日期不正确") from exc
-    _, evaluated, _ = recommendation.build_performance(
+    _, evaluated, _ = recommendation.build_performance_cached(
         db,
         trade_date,
         trade_date,
