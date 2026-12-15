@@ -1,5 +1,6 @@
 import { NavLink, Route, Routes } from "react-router-dom";
 import MarketScan from "./pages/MarketScan";
+import RecommendationPerformance from "./pages/RecommendationPerformance";
 import StockQuery from "./pages/StockQuery";
 
 export default function App() {
@@ -26,11 +27,18 @@ export default function App() {
           >
             市场扫描
           </NavLink>
+          <NavLink
+            to="/performance"
+            className={({ isActive }) => (isActive ? "active" : "")}
+          >
+            推荐绩效
+          </NavLink>
         </nav>
       </header>
       <Routes>
         <Route path="/" element={<StockQuery />} />
         <Route path="/scan" element={<MarketScan />} />
+        <Route path="/performance" element={<RecommendationPerformance />} />
       </Routes>
     </>
   );

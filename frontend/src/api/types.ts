@@ -192,6 +192,64 @@ export interface ScanLatest {
   macd_both_open_results: ScanResult[];
 }
 
+export type RecommendationWindowStatus = "valid" | "pending" | "invalid";
+
+export interface RecommendationWindow {
+  window: number;
+  end_date: string | null;
+  end_price: number | null;
+  return_value: number | null;
+  status: RecommendationWindowStatus;
+  reason: string | null;
+}
+
+export interface RecommendationEvent {
+  event_id: string;
+  algorithm: string;
+  signal_type: string;
+  event_kind: string;
+  stock_code: string;
+  stock_name: string;
+  trade_date: string;
+  entry_date: string;
+  entry_price: number;
+  entry_price_raw: number | null;
+  composite: boolean;
+  windows: RecommendationWindow[];
+}
+
+export interface RecommendationGroup {
+  algorithm: string;
+  signal_type: string;
+  window: number;
+  n: number;
+  mean_return: number | null;
+  win_rate: number | null;
+  profit_loss_ratio: number | null;
+  lag: number;
+  omega: number | null;
+  t_stat: number | null;
+  p_value: number | null;
+  t_stat_iid: number | null;
+  p_value_iid: number | null;
+  significant: boolean;
+  sample_sufficient: boolean;
+}
+
+export interface RecommendationSummary {
+  event_count: number;
+  valid_count: number;
+  pending_count: number;
+  invalid_count: number;
+  groups: RecommendationGroup[];
+  alpha_iid: number | null;
+  alpha_nw: number | null;
+  delta_alpha: number | null;
+  alpha0: number;
+  min_sample: number;
+  events: RecommendationEvent[];
+}
+
 export interface ScanRestoreSnapshot {
   selectedDate: string;
   data: ScanLatest | null;

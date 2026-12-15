@@ -320,6 +320,7 @@ def execute_scan(
     db: Session,
     run_id: int,
     trade_dates: list[date] | None = None,
+    bundles: list[ScanInputBundle] | None = None,
 ) -> ScanRun:
     run = get_run(db, run_id)
     if run is None:
@@ -343,7 +344,8 @@ def execute_scan(
             db.commit()
             db.refresh(run)
             db.rollback()
-        bundles = _build_scan_inputs(trade_dates)
+        if bundles is None:
+            bundles = _build_scan_inputs(trade_dates)
         if db.bind is not None and db.bind.dialect.name != "sqlite":
             db.invalidate()
         run = get_run(db, run_id)

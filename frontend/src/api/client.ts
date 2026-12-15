@@ -14,6 +14,8 @@ import type {
   ScanTrigger,
   ScoreResult,
   ScoreHistoryPoint,
+  RecommendationGroup,
+  RecommendationSummary,
   Stock,
   StrategyLatest,
   StrategyStock,
@@ -64,6 +66,16 @@ function normalizeRealtimeMacd(payload: RealtimeMacdResult): RealtimeMacdResult 
     ...payload,
     macd_points: asArray<RealtimeMacdPoint>(payload.macd_points),
     turning_points: asArray<RealtimeTurningPoint>(payload.turning_points),
+  };
+}
+
+function normalizeRecommendationSummary(
+  payload: RecommendationSummary,
+): RecommendationSummary {
+  return {
+    ...payload,
+    groups: asArray<RecommendationGroup>(payload.groups),
+    events: asArray(payload.events),
   };
 }
 
@@ -159,6 +171,28 @@ export const api = {
       ...r.data,
       history: asArray(r.data.history),
     }));
+  },
+
+  getRecommendationSummary(params: {
+    startDate?: string;
+    endDate?: string;
+    algorithm?: string;
+    signalType?: string;
+    composite?: boolean;
+    minSample?: number;
+  } = {}): Promise<RecommendationSummary> {
+    return http
+      .get<RecommendationSummary>("/recommendations/summary", {
+        params: {
+          start_date: params.startDate || undefined,
+          end_date: params.endDate || undefined,
+          algorithm: params.algorithm || undefined,
+          signal_type: params.signalType || undefined,
+          composite: params.composite,
+          min_sample: params.minSample,
+        },
+      })
+      .then((r) => normalizeRecommendationSummary(r.data));
   },
 };
 

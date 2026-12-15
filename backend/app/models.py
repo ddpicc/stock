@@ -23,6 +23,52 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 
+class PriceHistory(Base):
+    """Raw OHLCV plus adjustment factor for recommendation performance.
+
+    Kept separate from ``daily_bars`` because that table stores forward-adjusted
+    prices, while recommendation returns need an explicit adjustment factor so
+    entry and exit prices always use the same basis.
+    """
+
+    __tablename__ = "price_history"
+    __table_args__ = (
+        UniqueConstraint(
+            "stock_code", "trade_date", name="uq_price_history_stock_date"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    stock_code: Mapped[str] = mapped_column(
+        ForeignKey("stocks.code"), index=True
+    )
+    trade_date: Mapped[date] = mapped_column(Date, index=True)
+    open: Mapped[float] = mapped_column(Float)
+    high: Mapped[float] = mapped_column(Float)
+    low: Mapped[float] = mapped_column(Float)
+    close: Mapped[float] = mapped_column(Float)
+    volume: Mapped[float] = mapped_column(Float)
+    amount: Mapped[float] = mapped_column(Float, default=0)
+    adj_factor: Mapped[float] = mapped_column(Float, default=1.0)
+    source: Mapped[str] = mapped_column(
+        String(32), default="tushare_daily_adj_factor"
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class PriceSyncDay(Base):
+    """Marks a trade date whose full-market prices were already pulled."""
+
+    __tablename__ = "price_sync_days"
+
+    trade_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Stock(Base):
     """A tradable stock, refreshed when the market snapshot is fetched."""
 

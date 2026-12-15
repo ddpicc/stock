@@ -281,3 +281,59 @@ class StrategyLatestOut(BaseModel):
 class StrategyStockOut(BaseModel):
     latest: StrategySignalOut | None = None
     history: list[StrategySignalOut] = Field(default_factory=list)
+
+
+class RecommendationWindowOut(BaseModel):
+    window: int
+    end_date: date | None = None
+    end_price: float | None = None
+    return_value: float | None = None
+    status: Literal["valid", "pending", "invalid"]
+    reason: str | None = None
+
+
+class RecommendationEventOut(BaseModel):
+    event_id: str
+    algorithm: str
+    signal_type: str
+    event_kind: str = ""
+    stock_code: str
+    stock_name: str
+    trade_date: date
+    entry_date: date
+    entry_price: float
+    entry_price_raw: float | None = None
+    composite: bool = False
+    windows: list[RecommendationWindowOut] = Field(default_factory=list)
+
+
+class RecommendationGroupOut(BaseModel):
+    algorithm: str
+    signal_type: str
+    window: int
+    n: int
+    mean_return: float | None = None
+    win_rate: float | None = None
+    profit_loss_ratio: float | None = None
+    lag: int = 0
+    omega: float | None = None
+    t_stat: float | None = None
+    p_value: float | None = None
+    t_stat_iid: float | None = None
+    p_value_iid: float | None = None
+    significant: bool = False
+    sample_sufficient: bool = False
+
+
+class RecommendationSummaryOut(BaseModel):
+    event_count: int
+    valid_count: int
+    pending_count: int
+    invalid_count: int
+    groups: list[RecommendationGroupOut] = Field(default_factory=list)
+    alpha_iid: float | None = None
+    alpha_nw: float | None = None
+    delta_alpha: float | None = None
+    alpha0: float = 0.05
+    min_sample: int = 20
+    events: list[RecommendationEventOut] = Field(default_factory=list)

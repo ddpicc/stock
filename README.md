@@ -124,9 +124,41 @@ python scripts/backfill_factor_snapshots_last_month.py
 | GET | `/api/scan/latest?limit=20` | 读取最新一次已完成扫描的 Top 20 |
 | GET | `/api/scan/runs` | 扫描历史 |
 
+## 推荐绩效
+
+在「市场扫描」之外新增「推荐绩效」页面（`/performance`），用于评估 100002 / 100003 / 100004 推荐信号在 2/3/5/10/15/20/30/60 个交易日后的表现：
+
+- 统一按下一交易日开盘价入场，毛收益，不扣费率；
+- 同一算法内按股票、日期去重，跨算法保留多条；
+- 100002 只统计首次进入优质和重新进入；
+- 100003 统计买入触发、红色拐点、双重信号；
+- 100004 统计首次建仓、加仓；
+- 输出平均收益、胜率、盈亏比、Newey-West t/p 和 α* 对比。
+
+历史扫描与价格缓存脚本：
+
+```bash
+cd backend
+source .venv/bin/activate
+python scripts/backfill_scan_history.py --start 2026-10-23 --end 2026-12-03
+python scripts/restore_latest_strategy_state.py
+python scripts/backfill_price_history.py --start 2026-10-23 --end 2026-12-11
+```
+
+> 回放历史日期会推进 100004 的策略状态；回放结束后运行 `restore_latest_strategy_state.py`，把状态恢复到最新交易日。
+
+API：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/recommendations/summary` | 推荐绩效汇总与明细 |
+| GET | `/api/recommendations/events` | 推荐事件列表 |
+| GET | `/api/recommendations/events/{event_id}` | 单事件明细 |
+
 ## 数据源
 
 - 单股页面行情展示：Tushare 对齐后的前复权日 K。
 - 市场扫描行情：Tushare `daily` + `adj_factor` 批量前复权。
 - 搜索接口：支持 6 位代码、Tushare 代码和中文名称模糊搜索。
 - 主力资金：Tushare `moneyflow`，近约180个自然日。
+- 推荐绩效：`price_history` 保存原始 OHLCV + 复权因子，按事件窗口计算复权收益。

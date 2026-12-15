@@ -455,9 +455,6 @@ export default function MarketScan() {
                 <td>
                   <ScoreBadge score={row.score} grade={row.grade} />
                 </td>
-                <td>{row.trend_score.toFixed(2)}</td>
-                <td>{row.momentum_score.toFixed(2)}</td>
-                <td>{row.slope.toFixed(6)}</td>
               </tr>
             ))}
           </tbody>
@@ -745,9 +742,6 @@ const TABLE_HEADERS = (
     <th>股票</th>
     <th>市场</th>
     <th>评分</th>
-    <th>T</th>
-    <th>K</th>
-    <th>S</th>
   </tr>
 );
 
