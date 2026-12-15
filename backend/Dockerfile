@@ -1,9 +1,8 @@
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=0
-RUN --mount=type=cache,id=uv-cache,target=/root/.cache/uv \
-    --mount=type=bind,source=requirements.txt,target=requirements.txt \
-    uv venv /app/.venv && \
+COPY requirements.txt ./requirements.txt
+RUN uv venv /app/.venv && \
     uv pip install --python /app/.venv -r requirements.txt
 
 FROM python:3.13-slim
